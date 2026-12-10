@@ -199,6 +199,30 @@ def test_chan_trang_web():
     return {"ok": True, "ghi_chu": "Tray sẽ hiện popup ở heartbeat kế tiếp (tối đa 5 giây)"}
 
 
+@app.get("/test/tra-loi")
+def test_tra_loi(dong_y: bool = True):
+    """Giả lập phụ huynh trả lời yêu cầu MỚI NHẤT đang chờ (Bước 5).
+    Đồng ý:     /test/tra-loi             Từ chối:  /test/tra-loi?dong_y=false"""
+    dang_cho = [yc for yc in yeu_cau_da_nhan if "decision" not in yc]
+    if not dang_cho:
+        return {"ok": False, "ghi_chu": "Không có yêu cầu nào đang chờ"}
+    yc = dang_cho[-1]
+    yc["decision"] = "approved" if dong_y else "denied"
+    thong_bao_cho_gui.append({
+        "type": "request_answered", "request_id": yc["request_id"], "decision": yc["decision"],
+        "reason": "Bố mẹ đồng ý, con nhớ nghỉ mắt nhé" if dong_y else "Hôm nay con dùng đủ rồi, mai nhé",
+        "set_by": "parent"})
+
+    if dong_y and yc["type"] == "more_time":     # đồng ý xin thêm giờ -> cộng giờ thật
+        cap_nhat_dong_ho()
+        dem["con_lai"] += yc["minutes"] * 60
+        dem["an_han"] = None                    # đang ân hạn hoặc đã khóa thì mở lại
+        dem["da_khoa"] = False
+        thong_bao_cho_gui.append({"type": "time_added",
+                                  "remaining_sec": math.ceil(dem["con_lai"]), "set_by": "parent"})
+    return {"ok": True, "da_tra_loi": yc}
+
+
 @app.get("/test/yeu-cau")
 def test_xem_yeu_cau():
     return {"yeu_cau_da_nhan": yeu_cau_da_nhan}

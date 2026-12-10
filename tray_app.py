@@ -1,4 +1,4 @@
-# OGK Tray UI - Bước 4b: lấy trạng thái từ Service qua HTTP (đặc tả v0.1)
+# OGK Tray UI - Bước 5: trẻ xin thêm giờ / báo chặn nhầm, nhận trả lời của bố mẹ (NT3)
 # Người viết: Nguyễn Ngọc Phương Vy
 # Cài thư viện:  pip install -r requirements.txt
 # Chạy:          python tray_app.py   (chạy fake_service.py trước, ở một Terminal khác)
@@ -7,7 +7,7 @@
 #   - Luồng chính     : tkinter (cửa sổ) chạy root.mainloop()
 #   - Luồng icon      : pystray (icon khay) chạy icon.run()
 #   - Luồng heartbeat : 5 giây gọi Service một lần
-#   Các luồng phụ không đụng vào cửa sổ, chỉ bỏ việc vào hàng đợi (queue) cho luồng chính làm.
+#   Các luồng phụ KHÔNG đụng vào cửa sổ, chỉ bỏ việc vào hàng đợi (queue) cho luồng chính làm.
 
 import getpass
 import math
@@ -101,7 +101,7 @@ def tao_hinh_icon(mau="green"):
 # ============ 3. Cửa sổ (luồng chính) ============
 root = tk.Tk()
 root.title("OpenGuard Kids")
-root.geometry("340x190")
+root.geometry("380x330")
 root.resizable(False, False)
 
 tk.Label(root, text="Thời gian còn lại hôm nay", font=("Segoe UI", 12)).pack(pady=(15, 0))
@@ -109,6 +109,20 @@ nhan_dong_ho = tk.Label(root, text="--:--", font=("Segoe UI", 36, "bold"))
 nhan_dong_ho.pack()
 nhan_trang_thai = tk.Label(root, text="", font=("Segoe UI", 10), wraplength=300)
 nhan_trang_thai.pack(pady=5)
+
+# Bước 5: hai nút gửi yêu cầu cho bố mẹ (NT3: trẻ có tiếng nói)
+khung_nut_chinh = tk.Frame(root)
+khung_nut_chinh.pack(pady=5)
+nut_xin_gio = tk.Button(khung_nut_chinh, text="Xin thêm giờ", width=14,
+                        command=lambda: mo_form_yeu_cau("more_time"))
+nut_xin_gio.pack(side="left", padx=5)
+nut_chan_nham = tk.Button(khung_nut_chinh, text="Con nghĩ bị chặn nhầm",
+                          command=lambda: mo_form_yeu_cau("wrong_block"))
+nut_chan_nham.pack(side="left", padx=5)
+
+tk.Label(root, text="Yêu cầu của con:", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=15, pady=(8, 0))
+nhan_yeu_cau = tk.Label(root, text="(chưa có)", font=("Segoe UI", 9), justify="left", anchor="w")
+nhan_yeu_cau.pack(anchor="w", padx=15)
 
 # Bấm X: chỉ ẩn cửa sổ, chương trình vẫn chạy (icon vẫn ở khay)
 root.protocol("WM_DELETE_WINDOW", root.withdraw)
@@ -236,6 +250,9 @@ def nhan_heartbeat(kq):
 
 
 # ============ 3b. Popup (Bước 3) ============
+vi_tri_popup_dang_dung = set()   # các "ô" vị trí đang có popup: 0, 1, 2...
+
+
 def hien_popup(tieu_de, noi_dung, mau="black", nut_phu=None, tu_dong_dong_giay=None):
     """Hiện một cửa sổ nhỏ luôn nằm trên cùng, ở góc phải dưới màn hình.
     nut_phu: (chữ trên nút, hàm khi bấm) - nút thêm bên cạnh nút "Con đã hiểu".
@@ -259,10 +276,21 @@ def hien_popup(tieu_de, noi_dung, mau="black", nut_phu=None, tu_dong_dong_giay=N
             ham()
         tk.Button(khung_nut, text=chu, command=bam_nut_phu).pack(side="left", padx=5)
 
-    # Đặt ở góc phải dưới, phía trên thanh taskbar
+    # Đặt ở góc phải dưới, phía trên thanh taskbar.
+    # Nhiều popup cùng lúc thì mỗi cái lệch lên trên và sang trái 40px, để không đè đúng lên nhau.
+    o = 0
+    while o in vi_tri_popup_dang_dung:   # tìm ô trống đầu tiên
+        o += 1
+    vi_tri_popup_dang_dung.add(o)
+
+    def khi_popup_dong(su_kien):
+        if su_kien.widget is pop:        # <Destroy> chạy cho cả nút con, chỉ xử lý khi chính popup đóng
+            vi_tri_popup_dang_dung.discard(o)
+    pop.bind("<Destroy>", khi_popup_dong)
+
     pop.update_idletasks()
-    x = pop.winfo_screenwidth() - pop.winfo_width() - 20
-    y = pop.winfo_screenheight() - pop.winfo_height() - 80
+    x = pop.winfo_screenwidth() - pop.winfo_width() - 20 - o * 40
+    y = pop.winfo_screenheight() - pop.winfo_height() - 80 - o * 40
     pop.geometry(f"+{x}+{y}")
 
     if tu_dong_dong_giay:
@@ -270,13 +298,13 @@ def hien_popup(tieu_de, noi_dung, mau="black", nut_phu=None, tu_dong_dong_giay=N
 
 
 def bao_chan_nham(ten):
-    # Bước 5 sẽ gửi yêu cầu thật sang Service (POST /v1/tray/requests)
-    hien_popup("Chưa làm xong", f"Chức năng báo \"{ten}\" bị chặn nhầm sẽ có ở Bước 5.")
+    mo_form_yeu_cau("wrong_block", ten)
 
 
 def xu_ly_thong_bao():
     """Lấy hết notices trong trang_thai ra và hiện cho trẻ (NT4: không chặn im lặng).
     Theo đặc tả v0.1 mục 3, mỗi notice chỉ được gửi một lần, nên Tray xử lý xong là bỏ."""
+    global chan_gan_nhat
     while trang_thai["notices"]:
         tb = trang_thai["notices"].pop(0)
         loai = tb.get("type")
@@ -290,12 +318,14 @@ def xu_ly_thong_bao():
 
         elif loai == "blocked_app":
             ten = tb.get("subject") or "ứng dụng"
+            chan_gan_nhat = ten
             hien_popup("Ứng dụng này đang bị chặn",
                        f"Ứng dụng: {ten}\nLý do: {tb.get('reason')}\nNgười đặt luật: {nguoi}",
                        mau="red", nut_phu=("Con nghĩ bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
 
         elif loai == "blocked_domain":
             ten = tb.get("subject") or "trang web"
+            chan_gan_nhat = ten
             hien_popup("Trang web này đang bị chặn",
                        f"Trang: {ten}\nLý do: {tb.get('reason')}\nNgười đặt luật: {nguoi}\n\n"
                        "Đây không phải lỗi mạng.",
@@ -304,9 +334,139 @@ def xu_ly_thong_bao():
         elif loai == "locked":
             hien_popup("Máy đã khóa", LY_DO_KHOA.get(tb.get("reason"), LY_DO_MAC_DINH), mau="red")
 
+        elif loai == "request_answered":            # Bước 5: bố mẹ trả lời yêu cầu (NT3)
+            dong_y = tb.get("decision") == "approved"
+            ket_qua = "Bố mẹ đồng ý" if dong_y else "Bố mẹ chưa đồng ý"
+            mo_ta = "Yêu cầu của con"
+            for yc in yeu_cau_cua_con:               # tìm đúng yêu cầu theo request_id
+                if yc["request_id"] == tb.get("request_id"):
+                    yc["trang_thai"] = ket_qua
+                    mo_ta = yc["mo_ta"]
+            ve_lai_danh_sach_yeu_cau()
+            noi_dung = f"{mo_ta}: {ket_qua}."
+            if tb.get("reason"):
+                noi_dung += f"\nLời nhắn: {tb['reason']}"
+            hien_popup("Bố mẹ đã trả lời", noi_dung, mau="green" if dong_y else "darkorange")
+
+        elif loai == "time_added":                  # Bước 5: được cộng thêm giờ
+            phut = max(1, math.ceil((tb.get("remaining_sec") or 0) / 60))
+            hien_popup("Con được thêm giờ", f"{nguoi} đã cộng thêm giờ. Con còn khoảng {phut} phút.",
+                       mau="green", tu_dong_dong_giay=15)
+
         else:
-            # Loại lạ (ví dụ request_answered, time_added - làm ở bước sau): bỏ qua, không làm Tray lỗi
+            # Loại lạ: bỏ qua, không làm Tray lỗi
             print("Bỏ qua thông báo chưa hỗ trợ:", tb)
+
+
+# ============ 3c. Yêu cầu của trẻ (Bước 5, NT3) ============
+yeu_cau_cua_con = []   # mỗi phần tử: {"request_id", "mo_ta", "trang_thai"}
+chan_gan_nhat = None   # tên ứng dụng / trang web vừa bị chặn, để điền sẵn khi báo chặn nhầm
+
+
+def ve_lai_danh_sach_yeu_cau():
+    """Hiện 5 yêu cầu gần nhất trong cửa sổ chính."""
+    if not yeu_cau_cua_con:
+        nhan_yeu_cau.config(text="(chưa có)")
+        return
+    dong = [f"• {yc['mo_ta']}: {yc['trang_thai']}" for yc in yeu_cau_cua_con[-5:]]
+    nhan_yeu_cau.config(text="\n".join(dong))
+
+
+def mo_form_yeu_cau(loai, ten_bi_chan=None):
+    """Mở cửa sổ để trẻ điền yêu cầu. loai = "more_time" hoặc "wrong_block"."""
+    form = tk.Toplevel(root)
+    form.title("Gửi yêu cầu cho bố mẹ")
+    form.attributes("-topmost", True)
+    form.resizable(False, False)
+
+    so_phut = None   # chỉ dùng với more_time
+    o_ten = None     # chỉ dùng với wrong_block
+
+    if loai == "more_time":
+        tk.Label(form, text="Con muốn xin thêm bao nhiêu phút?",
+                 font=("Segoe UI", 11, "bold")).pack(padx=20, pady=(15, 5))
+        so_phut = tk.IntVar(value=15)
+        khung_phut = tk.Frame(form)
+        khung_phut.pack()
+        for p in (15, 30, 60):                       # đặc tả v0.1: chỉ 15, 30 hoặc 60
+            tk.Radiobutton(khung_phut, text=f"{p} phút", variable=so_phut, value=p).pack(side="left", padx=5)
+    else:
+        tk.Label(form, text="Trang web hoặc ứng dụng nào bị chặn nhầm?",
+                 font=("Segoe UI", 11, "bold")).pack(padx=20, pady=(15, 5))
+        o_ten = tk.Entry(form, width=40)
+        o_ten.insert(0, ten_bi_chan or chan_gan_nhat or "")
+        o_ten.pack(padx=20)
+
+    tk.Label(form, text="Lời nhắn cho bố mẹ (không bắt buộc, tối đa 200 ký tự):").pack(padx=20, pady=(10, 0))
+    o_loi_nhan = tk.Entry(form, width=40)
+    o_loi_nhan.pack(padx=20)
+    nhan_loi = tk.Label(form, text="", fg="red")
+    nhan_loi.pack()
+
+    def bam_gui():
+        loi_nhan = o_loi_nhan.get().strip()
+        if len(loi_nhan) > 200:
+            nhan_loi.config(text="Lời nhắn dài quá 200 ký tự.")
+            return
+        if loai == "more_time":
+            du_lieu = {"type": "more_time", "subject": None,
+                       "minutes": so_phut.get(), "note": loi_nhan or None}
+            mo_ta = f"Xin thêm {so_phut.get()} phút"
+        else:
+            ten = o_ten.get().strip()
+            if not ten:
+                nhan_loi.config(text="Con ghi tên trang web hoặc ứng dụng nhé.")
+                return
+            du_lieu = {"type": "wrong_block", "subject": ten, "minutes": None, "note": loi_nhan or None}
+            mo_ta = f"Báo chặn nhầm {ten}"
+        form.destroy()
+        tam_khoa_nut_yeu_cau()
+        # Gọi mạng ở luồng riêng để cửa sổ không bị đứng
+        threading.Thread(target=gui_yeu_cau, args=(du_lieu, mo_ta), daemon=True).start()
+
+    khung_nut = tk.Frame(form)
+    khung_nut.pack(pady=15)
+    tk.Button(khung_nut, text="Gửi cho bố mẹ", width=14, command=bam_gui).pack(side="left", padx=5)
+    tk.Button(khung_nut, text="Thôi", width=8, command=form.destroy).pack(side="left", padx=5)
+
+
+def tam_khoa_nut_yeu_cau(so_giay=10):
+    """Khóa 2 nút vài giây sau khi gửi, tránh trẻ bấm liên tục tạo nhiều yêu cầu trùng."""
+    nut_xin_gio.config(state="disabled")
+    nut_chan_nham.config(state="disabled")
+
+    def mo_lai():
+        nut_xin_gio.config(state="normal")
+        nut_chan_nham.config(state="normal")
+    root.after(so_giay * 1000, mo_lai)
+
+
+def gui_yeu_cau(du_lieu, mo_ta):
+    """Chạy ở LUỒNG PHỤ: POST /v1/tray/requests (đặc tả v0.1 mục 4)."""
+    ket_qua = None
+    try:
+        r = httpx.post(DIA_CHI_SERVICE + "/v1/tray/requests",
+                       headers={"X-OGK-Token": doc_token() or ""},
+                       json=du_lieu, timeout=2.0)
+        if r.status_code == 202:                     # 202 = Service đã nhận, chờ bố mẹ xử lý
+            ket_qua = r.json()
+        else:
+            print("Service từ chối yêu cầu:", r.status_code, r.text)
+    except (httpx.HTTPError, ValueError) as loi:
+        print("Không gửi được yêu cầu:", loi)
+    viec_cho_cua_so.put(lambda: nhan_ket_qua_gui(ket_qua, mo_ta))
+
+
+def nhan_ket_qua_gui(ket_qua, mo_ta):
+    """Chạy ở LUỒNG CHÍNH: báo cho trẻ biết đã gửi được hay chưa."""
+    if ket_qua is None:
+        hien_popup("Chưa gửi được", "Con thử lại sau một chút nhé.", mau="red", tu_dong_dong_giay=10)
+        return
+    yeu_cau_cua_con.append({"request_id": ket_qua["request_id"], "mo_ta": mo_ta,
+                            "trang_thai": "Đang chờ bố mẹ"})
+    ve_lai_danh_sach_yeu_cau()
+    hien_popup("Đã gửi cho bố mẹ", f"{mo_ta}.\nBố mẹ sẽ trả lời con sớm.",
+               mau="green", tu_dong_dong_giay=10)
 
 
 cua_so_an_han = None   # cửa sổ đếm ngược 60 giây ân hạn
@@ -370,6 +530,14 @@ def thu_chan_trang_web(icon, item):
     goi_duong_dan_test("/test/chan-trang-web")
 
 
+def bam_xin_gio(icon, item):
+    viec_cho_cua_so.put(lambda: mo_form_yeu_cau("more_time"))
+
+
+def bam_bao_chan_nham(icon, item):
+    viec_cho_cua_so.put(lambda: mo_form_yeu_cau("wrong_block"))
+
+
 def bam_thoat(icon, item):
     # CHỈ ĐỂ TEST. Bản chính thức bỏ nút này.
     icon.stop()
@@ -378,6 +546,8 @@ def bam_thoat(icon, item):
 
 menu = pystray.Menu(
     pystray.MenuItem("Xem thời gian còn lại", bam_xem_gio, default=True),  # default = bấm chuột trái
+    pystray.MenuItem("Xin thêm giờ", bam_xin_gio),
+    pystray.MenuItem("Con nghĩ bị chặn nhầm", bam_bao_chan_nham),
     pystray.MenuItem("Giới thiệu", xem_gioi_thieu),
     pystray.MenuItem("Thử: chặn ứng dụng", thu_chan_ung_dung, visible=CHE_DO_TEST),
     pystray.MenuItem("Thử: chặn trang web", thu_chan_trang_web, visible=CHE_DO_TEST),
