@@ -1,0 +1,12 @@
+#Không đẩy lên GitHub
+#Rất nặng - ai cũng tự tạo đc
+.venv/
+__pycache__/
+#Sản phẩm đóng gói dùng ở bước sau
+dist/
+#Sản phẩm đóng gói dùng ở bước sau
+build/
+*.spec
+#Mật khẩu / token - không bao giờ đẩy lên GitHub
+.env
+ipc_token.txt
