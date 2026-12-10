@@ -1,4 +1,4 @@
-# OGK Tray UI - Bước 2: cửa sổ đồng hồ thời gian còn lại
+# OGK Tray UI - Bước 3: popup cảnh báo giờ, ân hạn 60 giây, giải thích khi bị chặn (F1, F2, NT4)
 # Người viết: Nguyễn Ngọc Phương Vy
 # Cài thư viện:  pip install pystray pillow
 # Chạy:          python tray_app.py
@@ -14,6 +14,10 @@ import tkinter as tk
 
 import pystray
 from PIL import Image, ImageDraw, ImageFont
+
+# Công tắc chế độ test: True khi đang làm, đổi thành False khi nộp.
+# False sẽ ẩn các mục "Thử: ..." và nút "Thoát" trong menu.
+CHE_DO_TEST = True
 
 # ======== 1. Dữ liệu giả lập ========
 # Cùng dạng kết quả heartbeat.
@@ -35,6 +39,13 @@ LY_DO_KHOA = {
     "grace_period_60s": "Hết giờ rồi, con lưu bài ngay nhé.",
 }
 LY_DO_MAC_DINH = "Máy đang tạm khóa theo cài đặt của bố mẹ."
+
+# Đổi set_by (ai đặt luật) ra chữ cho trẻ đọc (NT4: nói rõ ai đặt luật)
+NGUOI_DAT_LUAT = {
+    "parent": "Bố mẹ",
+    "system_safety": "Quy tắc an toàn của hệ thống",
+    "default": "Cài đặt mặc định",
+}
 
 viec_cho_cua_so = queue.Queue()
 
@@ -120,16 +131,33 @@ def cap_nhat_giao_dien():
     icon.title = f"OpenGuard Kids - còn {dong_ho}"
 
 
+def gia_lap_service():
+    """Bắt chước những gì Service sẽ gửi qua heartbeat: trừ giờ, cảnh báo 10/5/1, ân hạn, khóa."""
+    tt = trang_thai
+    if (tt["remaining_sec"] or 0) > 0:  # "or 0": remaining_sec có thể là None
+        tt["remaining_sec"] -= 1
+        if tt["remaining_sec"] in (600, 300, 60):
+            tt["notices"].append({"type": "quota_warning", "remaining_sec": tt["remaining_sec"]})
+        if tt["remaining_sec"] == 0:
+            tt["lock_reason"] = "grace_period_60s"   # bắt đầu 60 giây ân hạn
+            tt["grace_remaining_sec"] = 60
+    elif tt["lock_reason"] == "grace_period_60s":
+        tt["grace_remaining_sec"] -= 1
+        if tt["grace_remaining_sec"] <= 0:
+            tt["lock_reason"] = "daily_quota_exhausted"
+            tt["grace_remaining_sec"] = None
+            tt["should_lock"] = True
+            tt["notices"].append({"type": "locked", "reason": "daily_quota_exhausted"})
+
+
 def moi_giay():
     """Chạy mỗi giây trên luồng chính."""
-    # GIẢ LẬP: tự trừ 1 giây. Sau này (Bước 4 - nối Service giả) thay bằng gọi heartbeat.
-    if (trang_thai["remaining_sec"] or 0) > 0:  # "or 0": remaining_sec có thể là None
-        trang_thai["remaining_sec"] -= 1
-        if trang_thai["remaining_sec"] == 0:
-            trang_thai["should_lock"] = True
-            trang_thai["lock_reason"] = "daily_quota_exhausted"
+    # GIẢ LẬP: bắt chước Service. Sau này (Bước 4 - nối Service giả) thay cả khối này bằng gọi heartbeat.
+    gia_lap_service()
 
     cap_nhat_giao_dien()
+    cap_nhat_an_han()
+    xu_ly_thong_bao()
     root.after(1000, moi_giay)  # hẹn 1 giây nữa chạy lại
 
 
@@ -150,6 +178,108 @@ def hien_cua_so():
     root.focus_force()
 
 
+# ============ 3b. Popup (Bước 3) ============
+def hien_popup(tieu_de, noi_dung, mau="black", nut_phu=None, tu_dong_dong_giay=None):
+    """Hiện một cửa sổ nhỏ luôn nằm trên cùng, ở góc phải dưới màn hình.
+    nut_phu: (chữ trên nút, hàm khi bấm) - nút thêm bên cạnh nút "Con đã hiểu".
+    tu_dong_dong_giay: tự đóng sau bao nhiêu giây (None = không tự đóng)."""
+    pop = tk.Toplevel(root)
+    pop.title("OpenGuard Kids")
+    pop.attributes("-topmost", True)   # luôn nằm trên các cửa sổ khác
+    pop.resizable(False, False)
+
+    tk.Label(pop, text=tieu_de, font=("Segoe UI", 13, "bold"), fg=mau).pack(padx=20, pady=(15, 5))
+    tk.Label(pop, text=noi_dung, font=("Segoe UI", 10), wraplength=320, justify="left").pack(padx=20)
+
+    khung_nut = tk.Frame(pop)
+    khung_nut.pack(pady=15)
+    tk.Button(khung_nut, text="Con đã hiểu", width=12, command=pop.destroy).pack(side="left", padx=5)
+    if nut_phu:
+        chu, ham = nut_phu
+
+        def bam_nut_phu():
+            pop.destroy()
+            ham()
+        tk.Button(khung_nut, text=chu, command=bam_nut_phu).pack(side="left", padx=5)
+
+    # Đặt ở góc phải dưới, phía trên thanh taskbar
+    pop.update_idletasks()
+    x = pop.winfo_screenwidth() - pop.winfo_width() - 20
+    y = pop.winfo_screenheight() - pop.winfo_height() - 80
+    pop.geometry(f"+{x}+{y}")
+
+    if tu_dong_dong_giay:
+        pop.after(tu_dong_dong_giay * 1000, lambda: pop.winfo_exists() and pop.destroy())
+
+
+def bao_chan_nham(ten):
+    # Bước 5 sẽ gửi yêu cầu thật sang Service (POST /v1/tray/requests)
+    hien_popup("Chưa làm xong", f"Chức năng báo \"{ten}\" bị chặn nhầm sẽ có ở Bước 5.")
+
+
+def xu_ly_thong_bao():
+    """Lấy hết notices trong trang_thai ra và hiện cho trẻ (NT4: không chặn im lặng).
+    Theo đặc tả v0.1 mục 3, mỗi notice chỉ được gửi một lần, nên Tray xử lý xong là bỏ."""
+    while trang_thai["notices"]:
+        tb = trang_thai["notices"].pop(0)
+        loai = tb.get("type")
+        nguoi = NGUOI_DAT_LUAT.get(tb.get("set_by"), "Bố mẹ")
+
+        if loai == "quota_warning":
+            phut = round((tb.get("remaining_sec") or 0) / 60)
+            hien_popup(f"Còn khoảng {phut} phút",
+                       "Con chuẩn bị lưu bài và kết thúc việc đang làm nhé.",
+                       mau="darkorange", tu_dong_dong_giay=15)
+
+        elif loai == "blocked_app":
+            ten = tb.get("subject") or "ứng dụng"
+            hien_popup("Ứng dụng này đang bị chặn",
+                       f"Ứng dụng: {ten}\nLý do: {tb.get('reason')}\nNgười đặt luật: {nguoi}",
+                       mau="red", nut_phu=("Con nghĩ bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
+
+        elif loai == "blocked_domain":
+            ten = tb.get("subject") or "trang web"
+            hien_popup("Trang web này đang bị chặn",
+                       f"Trang: {ten}\nLý do: {tb.get('reason')}\nNgười đặt luật: {nguoi}\n\n"
+                       "Đây không phải lỗi mạng.",
+                       mau="red", nut_phu=("Con nghĩ bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
+
+        elif loai == "locked":
+            hien_popup("Máy đã khóa", LY_DO_KHOA.get(tb.get("reason"), LY_DO_MAC_DINH), mau="red")
+
+        else:
+            # Loại lạ (ví dụ request_answered, time_added - làm ở bước sau): bỏ qua, không làm Tray lỗi
+            print("Bỏ qua thông báo chưa hỗ trợ:", tb)
+
+
+cua_so_an_han = None   # cửa sổ đếm ngược 60 giây ân hạn
+nhan_an_han = None
+
+
+def cap_nhat_an_han():
+    """Hiện / cập nhật / đóng cửa sổ đếm ngược ân hạn (F1)."""
+    global cua_so_an_han, nhan_an_han
+    dang_an_han = trang_thai["lock_reason"] == "grace_period_60s"
+
+    if dang_an_han:
+        # Dựa vào lock_reason, KHÔNG dựa vào should_lock (trong lúc ân hạn should_lock = False)
+        con = max(0, trang_thai["grace_remaining_sec"] or 0)
+        if cua_so_an_han is None:
+            cua_so_an_han = tk.Toplevel(root)
+            cua_so_an_han.title("OpenGuard Kids")
+            cua_so_an_han.attributes("-topmost", True)
+            cua_so_an_han.resizable(False, False)
+            cua_so_an_han.protocol("WM_DELETE_WINDOW", lambda: None)  # không cho tắt
+            tk.Label(cua_so_an_han, text="Hết giờ rồi! Con lưu bài ngay nhé.",
+                     font=("Segoe UI", 13, "bold"), fg="red").pack(padx=20, pady=(15, 5))
+            nhan_an_han = tk.Label(cua_so_an_han, font=("Segoe UI", 28, "bold"), fg="red")
+            nhan_an_han.pack(pady=(0, 15))
+        nhan_an_han.config(text=f"Máy khóa sau {con} giây")
+    elif cua_so_an_han is not None:
+        cua_so_an_han.destroy()
+        cua_so_an_han = None
+
+
 
 # ============ 4. Icon khay (luồng phụ) ============
 # Các hàm dưới đây do pystray gọi, tức là chạy ở LUỒNG PHỤ.
@@ -167,6 +297,19 @@ def bam_xem_gio(icon, item):
     viec_cho_cua_so.put(hien_cua_so)
 
 
+# --- Hai mục CHỈ ĐỂ TEST: giả lập Service vừa chặn một ứng dụng / trang web ---
+def thu_chan_ung_dung(icon, item):
+    viec_cho_cua_so.put(lambda: trang_thai["notices"].append({
+        "type": "blocked_app", "subject": "game.exe",
+        "reason": "Ứng dụng nằm trong danh sách chặn theo mã tệp", "set_by": "parent"}))
+
+
+def thu_chan_trang_web(icon, item):
+    viec_cho_cua_so.put(lambda: trang_thai["notices"].append({
+        "type": "blocked_domain", "subject": "example-game.com",
+        "reason": "Chặn nhóm trò chơi theo cấu hình của phụ huynh", "set_by": "parent"}))
+
+
 def bam_thoat(icon, item):
     # CHỈ ĐỂ TEST. Bản chính thức bỏ nút này.
     icon.stop()
@@ -176,7 +319,9 @@ def bam_thoat(icon, item):
 menu = pystray.Menu(
     pystray.MenuItem("Xem thời gian còn lại", bam_xem_gio, default=True),  # default = bấm chuột trái
     pystray.MenuItem("Giới thiệu", xem_gioi_thieu),
-    pystray.MenuItem("Thoát (chỉ để test)", bam_thoat),
+    pystray.MenuItem("Thử: chặn ứng dụng", thu_chan_ung_dung, visible=CHE_DO_TEST),
+    pystray.MenuItem("Thử: chặn trang web", thu_chan_trang_web, visible=CHE_DO_TEST),
+    pystray.MenuItem("Thoát (chỉ để test)", bam_thoat, visible=CHE_DO_TEST),
 )
 icon = pystray.Icon("ogk_tray", tao_hinh_icon("green"), "OpenGuard Kids", menu)
 
