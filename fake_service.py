@@ -1,0 +1,210 @@
+# OGK - Service GIẢ dùng để test Tray (Bước 4a)
+# Người viết: Nguyễn Ngọc Phương Vy
+# Làm đúng đặc tả giao tiếp Tray UI và Service v0.1. Service thật do bạn Vinh làm.
+#
+# Cài thư viện:  pip install -r requirements-test.txt   (fastapi, uvicorn - chỉ để test, Tray không cần)
+# Chạy:          python fake_service.py          (hạn mức 610 giây)
+#                python fake_service.py 70       (hạn mức 70 giây, test nhanh)
+# Thử bằng trình duyệt: http://127.0.0.1:47811/docs
+
+import math
+import secrets
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Literal, Optional
+
+import uvicorn
+from fastapi import Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+# ============ 1. Cấu hình (đặc tả v0.1 mục 1) ============
+DIA_CHI = "127.0.0.1"   # CHỈ trong máy. Không dùng "0.0.0.0" (máy khác trong LAN sẽ gọi vào được)
+CONG = 47811
+FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
+HAN_MUC_GIAY = int(sys.argv[1]) if len(sys.argv) > 1 else 610
+
+
+def tao_va_ghi_token():
+    """Mỗi lần khởi động tạo một token ngẫu nhiên mới và ghi ra file cho Tray đọc."""
+    token = secrets.token_hex(16)   # 32 ký tự ngẫu nhiên, khó đoán
+    FILE_TOKEN.parent.mkdir(parents=True, exist_ok=True)
+    FILE_TOKEN.write_text(token, encoding="utf-8")
+    print(f"[Service giả] Đã ghi token vào {FILE_TOKEN}")
+    return token
+
+
+TOKEN = tao_va_ghi_token()
+
+
+# ============ 2. Trạng thái giả lập ============
+# Đếm giờ bằng time.monotonic() giống Service thật của A:
+# đồng hồ này chỉ chạy tới, không bị ảnh hưởng khi ai đó chỉnh giờ hệ thống.
+dem = {
+    "con_lai": float(HAN_MUC_GIAY),  # số giây còn lại
+    "an_han": None,                  # số giây ân hạn còn lại; None = chưa vào ân hạn
+    "da_khoa": False,
+    "lan_cuoi": time.monotonic(),
+}
+thong_bao_cho_gui = []   # notices chờ gửi cho Tray ở heartbeat kế tiếp
+yeu_cau_da_nhan = []     # các yêu cầu của trẻ (sau này Service thật gửi lên server)
+
+
+def cap_nhat_dong_ho():
+    """Trừ đúng khoảng thời gian thật đã trôi qua kể từ lần cập nhật trước."""
+    bay_gio = time.monotonic()
+    troi_qua = bay_gio - dem["lan_cuoi"]
+    dem["lan_cuoi"] = bay_gio
+
+    if dem["con_lai"] > 0:
+        truoc = dem["con_lai"]
+        dem["con_lai"] = max(0.0, truoc - troi_qua)
+        for moc in (600, 300, 60):              # cảnh báo 10, 5, 1 phút (F1)
+            if dem["con_lai"] <= moc < truoc:   # vừa vượt qua mốc này
+                thong_bao_cho_gui.append({"type": "quota_warning",
+                                          "remaining_sec": math.ceil(dem["con_lai"])})
+        if dem["con_lai"] > 0:
+            return
+        dem["an_han"] = 60.0                    # bắt đầu 60 giây ân hạn
+        troi_qua -= truoc                       # phần thời gian còn dư sau mốc 0 -> trừ tiếp vào ân hạn
+
+    if dem["an_han"] is not None:
+        dem["an_han"] -= troi_qua
+        if dem["an_han"] <= 0:
+            dem["an_han"] = None
+            dem["da_khoa"] = True
+            thong_bao_cho_gui.append({"type": "locked", "reason": "daily_quota_exhausted"})
+
+
+# ============ 3. Lỗi cùng dạng với server (đặc tả v0.1 mục 6) ============
+class LoiOGK(Exception):
+    def __init__(self, ma_http, code, message):
+        self.ma_http, self.code, self.message = ma_http, code, message
+
+
+def tra_loi(ma_http, code, message):
+    return JSONResponse(status_code=ma_http, content={"error": {"code": code, "message": message}})
+
+
+# LƯU Ý CHO SERVICE THẬT: trang /docs ở đây KHÔNG cần token, chỉ giữ ở Service giả để test.
+# Nếu Service thật dùng FastAPI, hãy tắt nó: FastAPI(docs_url=None, redoc_url=None)
+app = FastAPI(title="OGK Service GIẢ (test Tray)")
+
+
+@app.exception_handler(LoiOGK)
+async def xu_ly_loi_ogk(request: Request, loi: LoiOGK):
+    return tra_loi(loi.ma_http, loi.code, loi.message)
+
+
+@app.exception_handler(RequestValidationError)      # dữ liệu gửi lên sai kiểu -> 400
+async def xu_ly_du_lieu_sai(request: Request, loi: RequestValidationError):
+    return tra_loi(400, "VALIDATION_FAILED", "Dữ liệu gửi lên không hợp lệ")
+
+
+@app.exception_handler(StarletteHTTPException)      # sai đường dẫn -> 404
+async def xu_ly_http(request: Request, loi: StarletteHTTPException):
+    return tra_loi(loi.status_code, "NOT_FOUND" if loi.status_code == 404 else "ERROR", str(loi.detail))
+
+
+def kiem_tra_token(x_ogk_token: Optional[str] = Header(default=None)):
+    """Chạy trước mọi đường dẫn /v1/tray/... Thiếu hoặc sai token -> 401."""
+    # compare_digest: so sánh mất cùng một khoảng thời gian dù sai ở ký tự nào,
+    # để kẻ gian không đoán dần token bằng cách đo thời gian phản hồi.
+    if x_ogk_token is None or not secrets.compare_digest(x_ogk_token, TOKEN):
+        raise LoiOGK(401, "UNAUTHORIZED", "Token không hợp lệ")
+
+
+# ============ 4. Ba đường dẫn theo đặc tả v0.1 ============
+class DuLieuHeartbeat(BaseModel):
+    windows_user: str
+
+
+@app.post("/v1/tray/heartbeat", dependencies=[Depends(kiem_tra_token)])
+def heartbeat(du_lieu: DuLieuHeartbeat):
+    """Mục 2: Tray gọi 5 giây một lần. Trả trạng thái mới nhất + các thông báo đang chờ."""
+    cap_nhat_dong_ho()
+    # (Service thật sẽ gọi runner.mark_tray_alive() ở đây)
+
+    if dem["da_khoa"]:
+        should_lock, lock_reason, an_han = True, "daily_quota_exhausted", None
+    elif dem["an_han"] is not None:
+        should_lock, lock_reason, an_han = False, "grace_period_60s", max(0, math.ceil(dem["an_han"]))
+    else:
+        should_lock, lock_reason, an_han = False, None, None
+
+    notices = list(thong_bao_cho_gui)
+    thong_bao_cho_gui.clear()   # mỗi thông báo chỉ gửi một lần (mục 3)
+
+    return {
+        "enrolled": True,
+        "applies_to_this_user": True,
+        "remaining_sec": math.ceil(dem["con_lai"]),
+        "should_lock": should_lock,
+        "lock_reason": lock_reason,
+        "grace_remaining_sec": an_han,
+        "notices": notices,
+    }
+
+
+class YeuCau(BaseModel):
+    type: Literal["more_time", "wrong_block"]
+    subject: Optional[str] = None
+    minutes: Optional[Literal[15, 30, 60]] = None
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+@app.post("/v1/tray/requests", status_code=202, dependencies=[Depends(kiem_tra_token)])
+def nhan_yeu_cau(yc: YeuCau):
+    """Mục 4: trẻ xin thêm giờ hoặc báo chặn nhầm. Trả 202 = đã nhận, xử lý sau."""
+    if yc.type == "more_time" and yc.minutes is None:
+        raise LoiOGK(400, "VALIDATION_FAILED", "more_time cần có minutes")
+    if yc.type == "wrong_block" and not yc.subject:
+        raise LoiOGK(400, "VALIDATION_FAILED", "wrong_block cần có subject")
+
+    request_id = str(uuid.uuid4())
+    yeu_cau_da_nhan.append({"request_id": request_id, **yc.model_dump()})
+    print(f"[Service giả] Nhận yêu cầu {yc.type}: {yc.model_dump()}")
+    return {"request_id": request_id, "status": "queued"}
+
+
+class DuLieuGhep(BaseModel):
+    code: str
+    windows_user: str
+
+
+@app.post("/v1/tray/enroll", dependencies=[Depends(kiem_tra_token)])
+def ghep_doi(du_lieu: DuLieuGhep):
+    """Mục 5: server chưa có route ghép đôi nên trước mắt trả 501."""
+    raise LoiOGK(501, "NOT_IMPLEMENTED", "Server chưa có chức năng ghép đôi")
+
+
+# ============ 5. Đường dẫn CHỈ CÓ Ở SERVICE GIẢ (để test, không có trong đặc tả) ============
+# KHÔNG CHÉP SANG SERVICE THẬT: các đường dẫn /test/... không kiểm tra token,
+# ai trên máy cũng gọi được để tạo thông báo giả.
+@app.get("/test/chan-ung-dung")
+def test_chan_ung_dung():
+    thong_bao_cho_gui.append({"type": "blocked_app", "subject": "game.exe",
+                              "reason": "Ứng dụng nằm trong danh sách chặn theo mã tệp", "set_by": "parent"})
+    return {"ok": True, "ghi_chu": "Tray sẽ hiện popup ở heartbeat kế tiếp (tối đa 5 giây)"}
+
+
+@app.get("/test/chan-trang-web")
+def test_chan_trang_web():
+    thong_bao_cho_gui.append({"type": "blocked_domain", "subject": "example-game.com",
+                              "reason": "Chặn nhóm trò chơi theo cấu hình của phụ huynh", "set_by": "parent"})
+    return {"ok": True, "ghi_chu": "Tray sẽ hiện popup ở heartbeat kế tiếp (tối đa 5 giây)"}
+
+
+@app.get("/test/yeu-cau")
+def test_xem_yeu_cau():
+    return {"yeu_cau_da_nhan": yeu_cau_da_nhan}
+
+
+# ============ 6. Chạy ============
+if __name__ == "__main__":
+    print(f"[Service giả] Hạn mức: {HAN_MUC_GIAY} giây. Lắng nghe tại http://{DIA_CHI}:{CONG}")
+    uvicorn.run(app, host=DIA_CHI, port=CONG)
