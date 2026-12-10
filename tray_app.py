@@ -1,17 +1,23 @@
-# OGK Tray UI - Bước 3: popup cảnh báo giờ, ân hạn 60 giây, giải thích khi bị chặn (F1, F2, NT4)
+# OGK Tray UI - Bước 4b: lấy trạng thái từ Service qua HTTP (đặc tả v0.1)
 # Người viết: Nguyễn Ngọc Phương Vy
-# Cài thư viện:  pip install pystray pillow
-# Chạy:          python tray_app.py
+# Cài thư viện:  pip install -r requirements.txt
+# Chạy:          python tray_app.py   (chạy fake_service.py trước, ở một Terminal khác)
 #
-# Cấu trúc 2 luồng:
-#   - Luồng chính : tkinter (cửa sổ) chạy root.mainloop()
-#   - Luồng phụ   : pystray (icon khay) chạy icon.run()
-#   Hai luồng nói chuyện với nhau qua một hàng đợi (queue).
+# Cấu trúc 3 luồng:
+#   - Luồng chính     : tkinter (cửa sổ) chạy root.mainloop()
+#   - Luồng icon      : pystray (icon khay) chạy icon.run()
+#   - Luồng heartbeat : 5 giây gọi Service một lần
+#   Các luồng phụ không đụng vào cửa sổ, chỉ bỏ việc vào hàng đợi (queue) cho luồng chính làm.
 
+import getpass
+import math
 import queue
 import threading
+import time
 import tkinter as tk
+from pathlib import Path
 
+import httpx
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
@@ -19,13 +25,17 @@ from PIL import Image, ImageDraw, ImageFont
 # False sẽ ẩn các mục "Thử: ..." và nút "Thoát" trong menu.
 CHE_DO_TEST = True
 
-# ======== 1. Dữ liệu giả lập ========
-# Cùng dạng kết quả heartbeat.
-# Bước 4: lấy từ fake_service.py, sau là Service thật.
+# Kết nối tới Service (đặc tả v0.1 mục 1)
+DIA_CHI_SERVICE = "http://127.0.0.1:47811"
+FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
+CHU_KY_HEARTBEAT = 5   # giây
+
+# ======== 1. Trạng thái ========
+# Cùng dạng kết quả heartbeat (đặc tả v0.1 mục 2). Được cập nhật mỗi lần heartbeat thành công.
 trang_thai = {
     "enrolled": True,
     "applies_to_this_user": True,
-    "remaining_sec": 610,       # 10 phút 10 giây. Đổi thành 70 để test nhanh màu đỏ
+    "remaining_sec": None,      # chưa biết cho tới lần heartbeat đầu tiên
     "should_lock": False,
     "lock_reason": None,
     "grace_remaining_sec": None,
@@ -46,6 +56,8 @@ NGUOI_DAT_LUAT = {
     "system_safety": "Quy tắc an toàn của hệ thống",
     "default": "Cài đặt mặc định",
 }
+
+mat_ket_noi = True   # True khi chưa gọi được Service (lúc mới chạy, hoặc Service tắt)
 
 viec_cho_cua_so = queue.Queue()
 
@@ -110,7 +122,9 @@ def cap_nhat_giao_dien():
     global mau_hien_tai
     tt = trang_thai
 
-    if not tt["enrolled"]:
+    if mat_ket_noi:
+        dong_ho, loi = "--:--", "Đang kết nối với OpenGuard Kids..."
+    elif not tt["enrolled"]:
         dong_ho, loi = "--:--", "Máy chưa được ghép với bố mẹ."
     elif not tt["applies_to_this_user"]:
         dong_ho, loi = "--:--", "Không áp dụng cho tài khoản này."
@@ -118,9 +132,9 @@ def cap_nhat_giao_dien():
         dong_ho = dinh_dang_gio(tt["remaining_sec"] or 0)
         loi = LY_DO_KHOA.get(tt["lock_reason"], LY_DO_MAC_DINH)
     else:
-        dong_ho, loi = dinh_dang_gio(tt["remaining_sec"]), "Con đang được dùng máy."
+        dong_ho, loi = dinh_dang_gio(tt["remaining_sec"] or 0), "Con đang được dùng máy."
 
-    mau = chon_mau(tt)
+    mau = "#B0B0B0" if mat_ket_noi else chon_mau(tt)
     nhan_dong_ho.config(text=dong_ho, fg=mau)
     nhan_trang_thai.config(text=loi)
 
@@ -128,36 +142,21 @@ def cap_nhat_giao_dien():
     if mau != mau_hien_tai:
         icon.icon = tao_hinh_icon(mau)
         mau_hien_tai = mau
-    icon.title = f"OpenGuard Kids - còn {dong_ho}"
-
-
-def gia_lap_service():
-    """Bắt chước những gì Service sẽ gửi qua heartbeat: trừ giờ, cảnh báo 10/5/1, ân hạn, khóa."""
-    tt = trang_thai
-    if (tt["remaining_sec"] or 0) > 0:  # "or 0": remaining_sec có thể là None
-        tt["remaining_sec"] -= 1
-        if tt["remaining_sec"] in (600, 300, 60):
-            tt["notices"].append({"type": "quota_warning", "remaining_sec": tt["remaining_sec"]})
-        if tt["remaining_sec"] == 0:
-            tt["lock_reason"] = "grace_period_60s"   # bắt đầu 60 giây ân hạn
-            tt["grace_remaining_sec"] = 60
-    elif tt["lock_reason"] == "grace_period_60s":
-        tt["grace_remaining_sec"] -= 1
-        if tt["grace_remaining_sec"] <= 0:
-            tt["lock_reason"] = "daily_quota_exhausted"
-            tt["grace_remaining_sec"] = None
-            tt["should_lock"] = True
-            tt["notices"].append({"type": "locked", "reason": "daily_quota_exhausted"})
+    icon.title = "OpenGuard Kids - đang kết nối..." if mat_ket_noi else f"OpenGuard Kids - còn {dong_ho}"
 
 
 def moi_giay():
-    """Chạy mỗi giây trên luồng chính."""
-    # GIẢ LẬP: bắt chước Service. Sau này (Bước 4 - nối Service giả) thay cả khối này bằng gọi heartbeat.
-    gia_lap_service()
+    """Mỗi giây: tự đếm lùi để đồng hồ chạy mượt giữa hai lần heartbeat.
+    Số chính xác vẫn do Service gửi về 5 giây một lần. Tray KHÔNG tự quyết định khóa."""
+    tt = trang_thai
+    if not mat_ket_noi:
+        if (tt["remaining_sec"] or 0) > 0:
+            tt["remaining_sec"] -= 1
+        elif (tt["grace_remaining_sec"] or 0) > 0:
+            tt["grace_remaining_sec"] -= 1
 
     cap_nhat_giao_dien()
     cap_nhat_an_han()
-    xu_ly_thong_bao()
     root.after(1000, moi_giay)  # hẹn 1 giây nữa chạy lại
 
 
@@ -176,6 +175,64 @@ def hien_cua_so():
     root.deiconify()   # hiện lại cửa sổ đã ẩn
     root.lift()        # đưa lên trên cùng
     root.focus_force()
+
+
+# ============ 3a. Gọi Service qua HTTP (Bước 4) ============
+# Một Client dùng chung: giữ kết nối TCP để dùng lại (HTTP keep-alive), không phải bắt tay lại mỗi 5 giây.
+http = httpx.Client(base_url=DIA_CHI_SERVICE, timeout=2.0)
+
+
+def doc_token():
+    """Đọc token Service ghi ra file. Đọc lại mỗi lần gọi, vì Service khởi động lại sẽ tạo token mới."""
+    try:
+        return FILE_TOKEN.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def goi_heartbeat():
+    """Chạy ở LUỒNG HEARTBEAT. Trả về trạng thái (dict), hoặc None nếu không gọi được."""
+    token = doc_token()
+    if not token:
+        print("Chưa có file token - Service chưa chạy?")
+        return None
+    try:
+        r = http.post("/v1/tray/heartbeat",
+                      headers={"X-OGK-Token": token},
+                      json={"windows_user": getpass.getuser()})
+    except httpx.HTTPError as loi:
+        print("Không gọi được Service:", loi)
+        return None
+    if r.status_code != 200:
+        print("Service trả lỗi", r.status_code, r.text)
+        return None
+    return r.json()
+
+
+def vong_heartbeat():
+    """Chạy mãi ở LUỒNG HEARTBEAT: gọi Service, gửi kết quả sang luồng chính, chờ 5 giây."""
+    while True:
+        ket_qua = goi_heartbeat()
+        # kq=ket_qua: "chụp" giá trị ngay lúc này (giống ten=ten ở Bước 3)
+        viec_cho_cua_so.put(lambda kq=ket_qua: nhan_heartbeat(kq))
+        time.sleep(CHU_KY_HEARTBEAT)
+
+
+def nhan_heartbeat(kq):
+    """Chạy ở LUỒNG CHÍNH (lấy từ hàng đợi). Cập nhật trạng thái rồi vẽ lại giao diện."""
+    global mat_ket_noi
+    if kq is None:
+        mat_ket_noi = True
+    else:
+        mat_ket_noi = False
+        for khoa in ("enrolled", "applies_to_this_user", "remaining_sec",
+                     "should_lock", "lock_reason", "grace_remaining_sec"):
+            trang_thai[khoa] = kq.get(khoa)
+        trang_thai["notices"].extend(kq.get("notices") or [])
+
+    cap_nhat_giao_dien()
+    cap_nhat_an_han()
+    xu_ly_thong_bao()
 
 
 # ============ 3b. Popup (Bước 3) ============
@@ -226,7 +283,7 @@ def xu_ly_thong_bao():
         nguoi = NGUOI_DAT_LUAT.get(tb.get("set_by"), "Bố mẹ")
 
         if loai == "quota_warning":
-            phut = round((tb.get("remaining_sec") or 0) / 60)
+            phut = max(1, math.ceil((tb.get("remaining_sec") or 0) / 60))  # làm tròn lên, không bao giờ "0 phút"
             hien_popup(f"Còn khoảng {phut} phút",
                        "Con chuẩn bị lưu bài và kết thúc việc đang làm nhé.",
                        mau="darkorange", tu_dong_dong_giay=15)
@@ -297,17 +354,20 @@ def bam_xem_gio(icon, item):
     viec_cho_cua_so.put(hien_cua_so)
 
 
-# --- Hai mục CHỈ ĐỂ TEST: giả lập Service vừa chặn một ứng dụng / trang web ---
+# --- Hai mục CHỈ ĐỂ TEST: nhờ Service giả tạo thông báo chặn (đường dẫn /test/... chỉ có ở Service giả) ---
+def goi_duong_dan_test(duong_dan):
+    try:
+        httpx.get(DIA_CHI_SERVICE + duong_dan, timeout=2.0)
+    except httpx.HTTPError as loi:
+        print("Không gọi được Service giả:", loi)
+
+
 def thu_chan_ung_dung(icon, item):
-    viec_cho_cua_so.put(lambda: trang_thai["notices"].append({
-        "type": "blocked_app", "subject": "game.exe",
-        "reason": "Ứng dụng nằm trong danh sách chặn theo mã tệp", "set_by": "parent"}))
+    goi_duong_dan_test("/test/chan-ung-dung")    # popup hiện ở heartbeat kế tiếp (tối đa 5 giây)
 
 
 def thu_chan_trang_web(icon, item):
-    viec_cho_cua_so.put(lambda: trang_thai["notices"].append({
-        "type": "blocked_domain", "subject": "example-game.com",
-        "reason": "Chặn nhóm trò chơi theo cấu hình của phụ huynh", "set_by": "parent"}))
+    goi_duong_dan_test("/test/chan-trang-web")
 
 
 def bam_thoat(icon, item):
@@ -329,6 +389,7 @@ icon = pystray.Icon("ogk_tray", tao_hinh_icon("green"), "OpenGuard Kids", menu)
 # ============ 5. Chạy ============
 if __name__ == "__main__":
     threading.Thread(target=icon.run, kwargs={"setup": khi_khoi_dong}, daemon=True).start()
+    threading.Thread(target=vong_heartbeat, daemon=True).start()
     root.after(100, kiem_tra_hang_doi)
     root.after(1000, moi_giay)
     root.mainloop()  # luồng chính đứng ở đây tới khi root.destroy()
