@@ -1,4 +1,4 @@
-# OGK Tray UI - Bước A6b: nhập mã ghép đôi (đề mục 2.3, đặc tả mục 5)
+# OGK Tray UI - giao diện dành cho trẻ của OpenGuard Kids (xem README.md và IPC_CONTRACT.md)
 # Người viết: Nguyễn Ngọc Phương Vy
 # Cài thư viện:  pip install -r requirements.txt
 # Chạy:          python tray_app.py   (chạy fake_service.py trước, ở một Terminal khác)
