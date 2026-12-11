@@ -1,4 +1,4 @@
-# OGK Tray UI - Bước 6: 3 màn hình minh bạch cho trẻ (F3, NT2, NT5)
+# OGK Tray UI - Bước A6b: nhập mã ghép đôi (đề mục 2.3, đặc tả mục 5)
 # Người viết: Nguyễn Ngọc Phương Vy
 # Cài thư viện:  pip install -r requirements.txt
 # Chạy:          python tray_app.py   (chạy fake_service.py trước, ở một Terminal khác)
@@ -151,7 +151,7 @@ def cap_nhat_giao_dien():
     if mat_ket_noi:
         dong_ho, loi = "--:--", "Đang kết nối với OpenGuard Kids..."
     elif not tt["enrolled"]:
-        dong_ho, loi = "--:--", "Máy chưa được ghép với bố mẹ."
+        dong_ho, loi = "--:--", "Máy chưa được ghép với bố mẹ. Bố mẹ chọn \"Nhập mã ghép\" ở biểu tượng khay."
     elif not tt["applies_to_this_user"]:
         dong_ho, loi = "--:--", "Không áp dụng cho tài khoản này."
     elif tt["lock_reason"]:
@@ -261,6 +261,7 @@ def vong_heartbeat():
 def nhan_heartbeat(kq):
     """Chạy ở LUỒNG CHÍNH (lấy từ hàng đợi). Cập nhật trạng thái rồi vẽ lại giao diện."""
     global mat_ket_noi
+    da_ghep_truoc = trang_thai["enrolled"]
     if kq is None:
         mat_ket_noi = True
     else:
@@ -269,6 +270,8 @@ def nhan_heartbeat(kq):
                      "should_lock", "lock_reason", "grace_remaining_sec"):
             trang_thai[khoa] = kq.get(khoa)
         trang_thai["notices"].extend(kq.get("notices") or [])
+    if trang_thai["enrolled"] != da_ghep_truoc:
+        icon.update_menu()   # hiện / ẩn mục "Nhập mã ghép" theo trạng thái mới
 
     cap_nhat_giao_dien()
     cap_nhat_an_han()
@@ -668,6 +671,73 @@ def hien_thu_thap_gi():
     tk.Button(cs, text="Đóng", width=10, command=cs.destroy).pack(pady=15)
 
 
+# ============ 3e. Nhập mã ghép đôi (A6b: đề mục 2.3, đặc tả mục 5) ============
+# Phụ huynh tạo mã 8 ký tự trên Dashboard (hạn 10 phút) rồi nhập vào đây.
+# Tray chỉ chuyển mã cho Service; Service mới gửi lên server và giữ token thiết bị.
+KET_QUA_GHEP = {
+    200: ("Đã ghép xong", "Máy đã được kết nối với tài khoản của bố mẹ.", "green"),
+    409: ("Máy đã được ghép", "Máy này đã được ghép rồi. Muốn ghép lại, bố mẹ cần gỡ thiết bị cũ trên Dashboard trước.", "darkorange"),
+    422: ("Mã không đúng", "Mã không đúng hoặc đã quá 10 phút. Bố mẹ tạo mã mới trên Dashboard rồi nhập lại nhé.", "red"),
+    501: ("Chưa sẵn sàng", "Chức năng ghép đôi phía máy chủ chưa sẵn sàng. Bố mẹ thử lại sau nhé.", "darkorange"),
+}
+
+
+def chuan_hoa_ma(ma):
+    """'7k3m-9qxr ' -> '7K3M9QXR' (đặc tả mục 5: bỏ dấu -, khoảng trắng, đổi sang chữ hoa)."""
+    return ma.replace("-", "").replace(" ", "").strip().upper()
+
+
+def mo_form_ghep_doi():
+    """Chạy ở LUỒNG CHÍNH: form nhập mã. Đang mở thì đưa lên trên."""
+    if mo_lai_neu_dang_mo("ghep_doi"):
+        return
+    form = tao_cua_so("ghep_doi", "Ghép máy với tài khoản bố mẹ")
+    form.attributes("-topmost", True)
+    tk.Label(form, justify="left", font=("Segoe UI", 10), text=(
+        "Bố mẹ tạo mã ghép trên Dashboard (mã gồm 8 chữ hoặc số, dùng được 10 phút)\n"
+        "rồi nhập vào ô dưới đây. Ví dụ: 7K3M-9QXR")).pack(padx=20)
+    o_ma = tk.Entry(form, width=20, font=("Consolas", 16), justify="center")
+    o_ma.pack(pady=10)
+    o_ma.focus_set()
+    nhan_loi = tk.Label(form, text="", fg="red")
+    nhan_loi.pack()
+
+    def bam_gui():
+        ma = chuan_hoa_ma(o_ma.get())
+        if len(ma) != 8 or not ma.isalnum():
+            nhan_loi.config(text="Mã phải gồm đúng 8 chữ hoặc số.")
+            return
+        form.destroy()
+        threading.Thread(target=gui_ma_ghep, args=(ma,), daemon=True).start()
+
+    khung_nut = tk.Frame(form)
+    khung_nut.pack(pady=15)
+    tk.Button(khung_nut, text="Ghép máy", width=12, command=bam_gui).pack(side="left", padx=5)
+    tk.Button(khung_nut, text="Thôi", width=8, command=form.destroy).pack(side="left", padx=5)
+
+
+def gui_ma_ghep(ma):
+    """Chạy ở LUỒNG PHỤ: POST /v1/tray/enroll (đặc tả mục 5)."""
+    ma_http = None
+    try:
+        r = httpx.post(DIA_CHI_SERVICE + "/v1/tray/enroll",
+                       headers={"X-OGK-Token": doc_token() or ""},
+                       json={"code": ma, "windows_user": getpass.getuser()}, timeout=10.0)
+        ma_http = r.status_code
+        if ma_http not in KET_QUA_GHEP:
+            print("Service trả lỗi khi ghép đôi:", r.status_code, r.text)
+    except httpx.HTTPError as loi:
+        print("Không gửi được mã ghép:", loi)
+    viec_cho_cua_so.put(lambda: nhan_ket_qua_ghep(ma_http))
+
+
+def nhan_ket_qua_ghep(ma_http):
+    """Chạy ở LUỒNG CHÍNH: báo kết quả. Trạng thái enrolled mới sẽ tới ở heartbeat kế tiếp."""
+    tieu_de, noi_dung, mau = KET_QUA_GHEP.get(
+        ma_http, ("Chưa gửi được", "Không liên lạc được với OpenGuard Kids. Thử lại sau nhé.", "red"))
+    hien_popup(tieu_de, noi_dung, mau=mau, tu_dong_dong_giay=15)
+
+
 cua_so_an_han = None   # cửa sổ đếm ngược 60 giây ân hạn
 nhan_an_han = None
 
@@ -754,6 +824,10 @@ def thu_khoa_may(icon, item):
     ctypes.windll.user32.LockWorkStation()
 
 
+def bam_nhap_ma_ghep(icon, item):
+    viec_cho_cua_so.put(mo_form_ghep_doi)
+
+
 def bam_thoat(icon, item):
     # CHỈ ĐỂ TEST. Nút này ẩn khi CHE_DO_TEST = False.
     icon.stop()
@@ -762,6 +836,9 @@ def bam_thoat(icon, item):
 
 muc_menu = [
     pystray.MenuItem("Xem thời gian còn lại", bam_xem_gio, default=True),  # default = bấm chuột trái
+    # Chỉ hiện khi máy chưa ghép đôi (đặc tả mục 2). Hàm visible được gọi lại khi icon.update_menu()
+    pystray.MenuItem("Nhập mã ghép", bam_nhap_ma_ghep,
+                     visible=lambda item: not trang_thai["enrolled"]),
     pystray.MenuItem("Xin thêm giờ", bam_xin_gio),
     pystray.MenuItem("Con nghĩ bị chặn nhầm", bam_bao_chan_nham),
     pystray.MenuItem("Hôm nay con đã dùng gì", bam_hom_nay),

@@ -53,6 +53,9 @@ dem = {
 thong_bao_cho_gui = []   # notices chờ gửi cho Tray ở heartbeat kế tiếp
 yeu_cau_da_nhan = []     # các yêu cầu của trẻ (sau này Service thật gửi lên server)
 so_lan_chan_hom_nay = 2  # Bước 6: đếm số lần chặn (bắt đầu bằng 2 cho có dữ liệu mẫu)
+da_ghep_doi = True       # A6b: máy đã ghép đôi chưa (đổi bằng /test/chua-ghep)
+gia_lap_ghep_duoc = False  # A6b: False = trả 501 như Service thật trước mắt; True = giả lập server đã có ghép đôi
+MA_GHEP_THU = "7K3M9QXR"   # A6b: mã hợp lệ duy nhất khi giả lập ghép được
 co_nhat_ky_luat = True   # Bước 6: True = trả nhật ký mẫu, False = trả danh sách rỗng (đổi bằng /test/doi-nhat-ky)
 
 
@@ -142,7 +145,7 @@ def heartbeat(du_lieu: DuLieuHeartbeat):
     thong_bao_cho_gui.clear()   # mỗi thông báo chỉ gửi một lần (mục 3)
 
     return {
-        "enrolled": True,
+        "enrolled": da_ghep_doi,
         "applies_to_this_user": True,
         "remaining_sec": math.ceil(dem["con_lai"]),
         "should_lock": should_lock,
@@ -180,8 +183,18 @@ class DuLieuGhep(BaseModel):
 
 @app.post("/v1/tray/enroll", dependencies=[Depends(kiem_tra_token)])
 def ghep_doi(du_lieu: DuLieuGhep):
-    """Mục 5: server chưa có route ghép đôi nên trước mắt trả 501."""
-    raise LoiOGK(501, "NOT_IMPLEMENTED", "Server chưa có chức năng ghép đôi")
+    """Mục 5. Mặc định trả 501 (server chưa có route ghép đôi), giống Service thật trước mắt.
+    Bật giả lập bằng /test/chua-ghep?ghep_duoc=true để thử đủ các trường hợp 200 / 409 / 422."""
+    global da_ghep_doi
+    if not gia_lap_ghep_duoc:
+        raise LoiOGK(501, "NOT_IMPLEMENTED", "Server chưa có chức năng ghép đôi")
+    if da_ghep_doi:
+        raise LoiOGK(409, "ALREADY_ENROLLED", "Máy đã được ghép đôi")
+    if du_lieu.code != MA_GHEP_THU:
+        raise LoiOGK(422, "INVALID_ENROLLMENT_CODE", "Mã sai hoặc đã hết hạn")
+    da_ghep_doi = True
+    print(f"[Service giả] Ghép đôi thành công, windows_user={du_lieu.windows_user}")
+    return {"enrolled": True}
 
 
 @app.post("/v1/tray/transparency", dependencies=[Depends(kiem_tra_token)])
@@ -258,6 +271,17 @@ def test_tra_loi(dong_y: bool = True):
         thong_bao_cho_gui.append({"type": "time_added",
                                   "remaining_sec": math.ceil(dem["con_lai"]), "set_by": "parent"})
     return {"ok": True, "da_tra_loi": yc}
+
+
+@app.get("/test/chua-ghep")
+def test_chua_ghep(ghep_duoc: bool = False):
+    """Đưa máy về trạng thái CHƯA ghép đôi (A6b).
+    /test/chua-ghep                  -> nhập mã sẽ nhận 501 (giống Service thật hiện tại)
+    /test/chua-ghep?ghep_duoc=true   -> giả lập server đã có ghép đôi; mã đúng là 7K3M-9QXR"""
+    global da_ghep_doi, gia_lap_ghep_duoc
+    da_ghep_doi = False
+    gia_lap_ghep_duoc = ghep_duoc
+    return {"enrolled": False, "gia_lap_ghep_duoc": ghep_duoc, "ma_dung": MA_GHEP_THU if ghep_duoc else None}
 
 
 @app.get("/test/doi-nhat-ky")
