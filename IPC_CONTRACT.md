@@ -1,40 +1,35 @@
-# Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.1
+Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.2
+	
+Phiên bản	v0.2 (v0.1 + mục 9)
+Tray UI	Nguyễn Ngọc Phương Vy (ogk-tray)
+Service	Vinh (ogk-agent-service)
 
-| | |
-|---|---|
-| Phiên bản | v0.1 |
-| Tray UI | Nguyễn Ngọc Phương Vy |
-| Service | Vinh |
+Tài liệu này liệt kê những gì Tray UI cần Service cung cấp để làm đủ các yêu cầu NT1, NT3, NT4, NT5, cảnh báo giờ của F1 và màn hình "Hôm nay em đã dùng gì" của F3. Service và Tray nói chuyện qua HTTP trên máy của trẻ (127.0.0.1). Cách Service làm bên trong (đếm giờ, chặn, khóa máy, xử lý khi mất Tray) do người làm Service tự quyết.
 
-Tài liệu này liệt kê những gì Tray UI cần Service cung cấp để làm đủ các yêu cầu NT1, NT3, NT4 và cảnh báo giờ của F1. Service và Tray nói chuyện qua HTTP trên máy của trẻ (127.0.0.1). Cách Service làm bên trong (đếm giờ, chặn, khóa máy, xử lý khi mất Tray) do người làm Service tự quyết.
+1. Kết nối
+Mục	Quy định
+Giao thức	HTTP, dữ liệu JSON
+Địa chỉ	http://127.0.0.1:47811 (chỉ trong máy, máy khác không gọi được)
+Ai mở cổng	Service. Tray là bên gọi tới
+Token	Mỗi lần khởi động, Service tạo một chuỗi ngẫu nhiên và ghi vào C:\ProgramData\OGK\Tray\ipc_token.txt. Tài khoản thường phải đọc được file này
+Gửi token	Tray gửi kèm mỗi request trong header X-OGK-Token. Sai hoặc thiếu thì Service trả 401
 
-## 1. Kết nối
+Tất cả đường gọi đều là POST, bắt đầu bằng /v1/tray/.
 
-| Mục | Quy định |
-|---|---|
-| Giao thức | HTTP, dữ liệu JSON |
-| Địa chỉ | `http://127.0.0.1:47811` (chỉ trong máy, máy khác không gọi được) |
-| Ai mở cổng | Service. Tray là bên gọi tới |
-| Token | Mỗi lần khởi động, Service tạo một chuỗi ngẫu nhiên và ghi vào `C:\ProgramData\OGK\Tray\ipc_token.txt`. Tài khoản thường phải đọc được file này |
-| Gửi token | Tray gửi kèm mỗi request trong header `X-OGK-Token`. Sai hoặc thiếu thì Service trả 401 |
-
-Tất cả đường gọi đều là `POST`, bắt đầu bằng `/v1/tray/`.
-
-## 2. Heartbeat: `POST /v1/tray/heartbeat`
+2. Heartbeat: POST /v1/tray/heartbeat
 
 Tray gọi 5 giây một lần. Một lần gọi làm hai việc: báo cho Service biết Tray còn sống, và nhận về trạng thái mới nhất. Service hiện chờ tối đa 15 giây, nên Tray lỡ 1–2 lần vẫn an toàn.
 
-**Tray gửi**
+Tray gửi
 
-```json
+json
 { "windows_user": "BeAn" }
-```
 
-`windows_user` là tên tài khoản Windows đang chạy Tray, để Service biết ai đang dùng máy.
+windows_user là tên tài khoản Windows đang chạy Tray, để Service biết ai đang dùng máy.
 
-**Service trả 200**
+Service trả 200
 
-```json
+json
 {
   "enrolled": true,
   "applies_to_this_user": true,
@@ -44,25 +39,22 @@ Tray gọi 5 giây một lần. Một lần gọi làm hai việc: báo cho Serv
   "grace_remaining_sec": null,
   "notices": []
 }
-```
+Trường	Ý nghĩa	Tray dùng để
+enrolled	Máy đã ghép đôi với phụ huynh chưa	false: icon xám, hiện mục "Nhập mã ghép"
+applies_to_this_user	Luật có áp cho tài khoản này không. Service tự quyết cách tính	false: icon xám, ghi "Không áp dụng cho tài khoản này"
+remaining_sec	Số giây còn lại trong ngày (null nếu không áp dụng)	Hiện giờ còn lại ở tooltip
+should_lock	Service đang/sắp khóa máy	Hiện lý do khóa
+lock_reason	Lý do khóa, dùng đúng tên trong code: daily_quota_exhausted, outside_allowed_schedule, grace_period_60s	Đổi sang câu tiếng Việt cho trẻ đọc
+grace_remaining_sec	Số giây ân hạn còn lại trước khi khóa, khi đang trong 60 giây ân hạn (F1). Các lúc khác là null	Hiện đồng hồ đếm ngược "Lưu bài ngay, còn 45 giây"
+notices	Các thông báo mới cho trẻ (mục 3)	Hiện thông báo hoặc cửa sổ giải thích
 
-| Trường | Ý nghĩa | Tray dùng để |
-|---|---|---|
-| `enrolled` | Máy đã ghép đôi với phụ huynh chưa | `false`: icon xám, hiện mục "Nhập mã ghép" |
-| `applies_to_this_user` | Luật có áp cho tài khoản này không. Service tự quyết cách tính | `false`: icon xám, ghi "Không áp dụng cho tài khoản này" |
-| `remaining_sec` | Số giây còn lại trong ngày (`null` nếu không áp dụng) | Hiện giờ còn lại ở tooltip |
-| `should_lock` | Service đang/sắp khóa máy | Hiện lý do khóa |
-| `lock_reason` | Lý do khóa, dùng đúng tên trong code: `daily_quota_exhausted`, `outside_allowed_schedule`, `grace_period_60s` | Đổi sang câu tiếng Việt cho trẻ đọc |
-| `grace_remaining_sec` | Số giây ân hạn còn lại trước khi khóa, khi đang trong 60 giây ân hạn (F1). Các lúc khác là `null` | Hiện đồng hồ đếm ngược "Lưu bài ngay, còn 45 giây" |
-| `notices` | Các thông báo mới cho trẻ (mục 3) | Hiện thông báo hoặc cửa sổ giải thích |
+Mỗi heartbeat hợp lệ, Service gọi runner.mark_tray_alive() (hàm đã có trong service_runner.py).
 
-Mỗi heartbeat hợp lệ, Service gọi `runner.mark_tray_alive()` (hàm đã có trong `service_runner.py`).
-
-## 3. Thông báo cho trẻ (`notices`)
+3. Thông báo cho trẻ (notices)
 
 Khi có việc trẻ cần biết, Service cất một thông báo vào danh sách. Heartbeat kế tiếp trả về cho Tray một lần, rồi Service xóa khỏi danh sách. Trẻ thấy trong tối đa 5 giây. Đây là cách đáp ứng NT4: không chặn im lặng.
 
-```json
+json
 {
   "type": "blocked_app",
   "subject": "game.exe",
@@ -70,98 +62,117 @@ Khi có việc trẻ cần biết, Service cất một thông báo vào danh sá
   "set_by": "parent",
   "remaining_sec": null
 }
-```
+type	Khi nào	Trường cần có
+quota_warning	Còn 10, 5, 1 phút (F1)	remaining_sec
+blocked_app	Vừa chặn một ứng dụng	subject = tên tiến trình, reason, set_by
+blocked_domain	Vừa chặn một trang web	subject = tên miền cấp hai, reason, set_by
+locked	Vừa khóa máy	reason = lock_reason
+request_answered	Phụ huynh đã trả lời yêu cầu của trẻ (NT3: mọi yêu cầu có phản hồi)	request_id (từ mục 4), decision = approved/denied, reason, set_by
+time_added	Phụ huynh cộng thêm giờ (duyệt yêu cầu hoặc lệnh khẩn "+15 phút")	remaining_sec = số giây còn lại mới, set_by
 
-| `type` | Khi nào | Trường cần có |
-|---|---|---|
-| `quota_warning` | Còn 10, 5, 1 phút (F1) | `remaining_sec` |
-| `blocked_app` | Vừa chặn một ứng dụng | `subject` = tên tiến trình, `reason`, `set_by` |
-| `blocked_domain` | Vừa chặn một trang web | `subject` = tên miền cấp hai, `reason`, `set_by` |
-| `locked` | Vừa khóa máy | `reason` = `lock_reason` |
-| `request_answered` | Phụ huynh đã trả lời yêu cầu của trẻ (NT3: mọi yêu cầu có phản hồi) | `request_id` (từ mục 4), `decision` = `approved`/`denied`, `reason`, `set_by` |
-| `time_added` | Phụ huynh cộng thêm giờ (duyệt yêu cầu hoặc lệnh khẩn "+15 phút") | `remaining_sec` = số giây còn lại mới, `set_by` |
+Hai loại request_answered và time_added cần dữ liệu từ server. Service để sẵn hai loại này nhưng chỉ gửi khi server đã có route tương ứng.
 
-Hai loại `request_answered` và `time_added` cần dữ liệu từ server. Service để sẵn hai loại này nhưng chỉ gửi khi server đã có route tương ứng.
+reason và set_by lấy đúng từ kết quả mà app_blocker.py và domain_filter.py đang trả về (set_by là parent, system_safety hoặc default). Tray tự đổi sang chữ cho trẻ đọc, ví dụ parent → "Bố mẹ".
 
-`reason` và `set_by` lấy đúng từ kết quả mà `app_blocker.py` và `domain_filter.py` đang trả về (`set_by` là `parent`, `system_safety` hoặc `default`). Tray tự đổi sang chữ cho trẻ đọc, ví dụ `parent` → "Bố mẹ".
-
-## 4. Yêu cầu của trẻ: `POST /v1/tray/requests`
+4. Yêu cầu của trẻ: POST /v1/tray/requests
 
 Trẻ bấm "Xin thêm giờ" hoặc "Con nghĩ trang này bị chặn nhầm" trên Tray (NT3). Service nhận và ghi lại, sau này gửi lên server cho phụ huynh duyệt.
 
-**Tray gửi**
+Tray gửi
 
-```json
+json
 { "type": "more_time", "subject": null, "minutes": 15, "note": "Con cần làm nốt bài tập" }
-```
+Trường	Quy định
+type	more_time (xin thêm giờ) hoặc wrong_block (báo chặn nhầm)
+subject	wrong_block: tên miền hoặc tên ứng dụng bị chặn. more_time: null
+minutes	Chỉ với more_time: 15, 30 hoặc 60
+note	Lời nhắn của trẻ, không bắt buộc, tối đa 200 ký tự
 
-| Trường | Quy định |
-|---|---|
-| `type` | `more_time` (xin thêm giờ) hoặc `wrong_block` (báo chặn nhầm) |
-| `subject` | `wrong_block`: tên miền hoặc tên ứng dụng bị chặn. `more_time`: `null` |
-| `minutes` | Chỉ với `more_time`: 15, 30 hoặc 60 |
-| `note` | Lời nhắn của trẻ, không bắt buộc, tối đa 200 ký tự |
+Service trả 202 (đã nhận, sẽ xử lý sau)
 
-**Service trả 202** (đã nhận, sẽ xử lý sau)
-
-```json
+json
 { "request_id": "c1d2e3f4-…", "status": "queued" }
-```
 
-Service ghi sự kiện `unlock_request` (kiểu đã có trong danh sách F3) vào `events_queue`.
+Service ghi sự kiện unlock_request (kiểu đã có trong danh sách F3) vào events_queue.
 
-## 5. Nhập mã ghép đôi: `POST /v1/tray/enroll`
+5. Nhập mã ghép đôi: POST /v1/tray/enroll
 
 Phụ huynh tạo mã trên Dashboard rồi nhập vào Tray trên máy của trẻ. Tray chỉ chuyển mã cho Service; Service mới là bên gửi lên server và giữ token thiết bị.
 
-**Tray gửi** (Tray đã bỏ dấu `-` và đổi sang chữ hoa)
+Tray gửi (Tray đã bỏ dấu - và đổi sang chữ hoa)
 
-```json
+json
 { "code": "7K3M9QXR", "windows_user": "BeAn" }
-```
-
-| Kết quả | Trả về |
-|---|---|
-| Ghép thành công | 200 `{ "enrolled": true }` |
-| Máy đã ghép rồi | 409 |
-| Mã sai hoặc hết hạn | 422 |
-| Server chưa có chức năng ghép đôi | 501 |
+Kết quả	Trả về
+Ghép thành công	200 { "enrolled": true }
+Máy đã ghép rồi	409
+Mã sai hoặc hết hạn	422
+Server chưa có chức năng ghép đôi	501
 
 Hiện server chưa có route ghép đôi cho agent, nên trước mắt Service chỉ cần trả 501.
 
-## 6. Mã lỗi
+6. Mã lỗi
 
 Khi lỗi, Service trả cùng dạng với lỗi của server để cả nhóm dùng một kiểu:
 
-```json
+json
 { "error": { "code": "UNAUTHORIZED", "message": "Token không hợp lệ" } }
-```
+Mã HTTP	Khi nào
+200, 202	Thành công (202 = đã nhận, xử lý sau)
+400	Dữ liệu gửi lên sai
+401	Thiếu hoặc sai token
+404	Sai đường dẫn
+409, 422	Ghép đôi không được (mục 5)
+500	Lỗi bên trong Service
+501	Chức năng chưa làm
+7. Việc Service cần làm
 
-| Mã HTTP | Khi nào |
-|---|---|
-| 200, 202 | Thành công (202 = đã nhận, xử lý sau) |
-| 400 | Dữ liệu gửi lên sai |
-| 401 | Thiếu hoặc sai token |
-| 404 | Sai đường dẫn |
-| 409, 422 | Ghép đôi không được (mục 5) |
-| 500 | Lỗi bên trong Service |
-| 501 | Chức năng chưa làm |
+Theo thứ tự ưu tiên. Việc 1–2 gấp nhất vì thiếu chúng thì Service tự tắt sau 15 giây (do chưa ai gọi mark_tray_alive).
 
-## 7. Việc Service cần làm
+[ ] 1. Mở HTTP server tại 127.0.0.1:47811, tạo token và ghi ra file (mục 1).
+[ ] 2. Làm /v1/tray/heartbeat: gọi mark_tray_alive(), trả trạng thái từ kết quả run_once() gần nhất (mục 2). Riêng grace_remaining_sec tính bằng 60 trừ grace_used_sec của ScreenTimeTracker khi lock_reason là grace_period_60s. Bỏ dòng mark_tray_alive() giả lập trong win_service.py.
+[ ] 3. Thêm thông báo vào notices khi cảnh báo giờ, chặn ứng dụng, chặn trang web, khóa máy (mục 3).
+[ ] 4. Làm /v1/tray/requests (mục 4).
+[ ] 5. Làm /v1/tray/enroll, trước mắt chỉ trả 501 (mục 5).
+[ ] 6. Làm /v1/tray/transparency (mục 9.1). Nhật ký thay đổi luật chưa có từ server thì trả [].
 
-Theo thứ tự ưu tiên. Việc 1–2 gấp nhất vì thiếu chúng thì Service tự tắt sau 15 giây (do chưa ai gọi `mark_tray_alive`).
+Người làm Tray sẽ thử bằng một Service giả chạy đúng đặc tả này (fake_service.py), nên hai bên làm song song được, không phải chờ nhau.
 
-- [ ] 1. Mở HTTP server tại `127.0.0.1:47811`, tạo token và ghi ra file (mục 1).
-- [ ] 2. Làm `/v1/tray/heartbeat`: gọi `mark_tray_alive()`, trả trạng thái từ kết quả `run_once()` gần nhất (mục 2). Riêng `grace_remaining_sec` tính bằng 60 trừ `grace_used_sec` của `ScreenTimeTracker` khi `lock_reason` là `grace_period_60s`. Bỏ dòng `mark_tray_alive()` giả lập trong `win_service.py`.
-- [ ] 3. Thêm thông báo vào `notices` khi cảnh báo giờ, chặn ứng dụng, chặn trang web, khóa máy (mục 3).
-- [ ] 4. Làm `/v1/tray/requests` (mục 4).
-- [ ] 5. Làm `/v1/tray/enroll`, trước mắt chỉ trả 501 (mục 5).
+8. Để bàn sau
+Route server để Service nhận câu trả lời của phụ huynh và lệnh "+15 phút" (định dạng thông báo gửi cho Tray đã có ở mục 3).
+Màn hình "Hôm nay em đã dùng gì" (NT5) lấy dữ liệu từ đâu. Đã chốt ở mục 9.
+Khi không có Tray: Service tự dừng hẳn hay tạm dừng. Lưu ý lúc vừa bật máy chưa ai đăng nhập thì chưa có Tray.
+Nhiều tài khoản Windows trên một máy: Service tính applies_to_this_user theo cách nào.
+9. Bổ sung trong v0.2
 
-Người làm Tray sẽ thử bằng một Service giả chạy đúng đặc tả này (`fake_service.py`), nên hai bên làm song song được, không phải chờ nhau.
+Tray và Vinh đã thống nhất. Mục này trả lời câu hỏi "Màn hình 'Hôm nay em đã dùng gì' (NT5) lấy dữ liệu từ đâu" ở mục 8.
 
-## 8. Để bàn sau
+9.1 Dữ liệu minh bạch cho trẻ: POST /v1/tray/transparency
 
-- Route server để Service nhận câu trả lời của phụ huynh và lệnh "+15 phút" (định dạng thông báo gửi cho Tray đã có ở mục 3).
-- Màn hình "Hôm nay em đã dùng gì" (NT5) lấy dữ liệu từ đâu.
-- Khi không có Tray: Service tự dừng hẳn hay tạm dừng. Lưu ý lúc vừa bật máy chưa ai đăng nhập thì chưa có Tray.
-- Nhiều tài khoản Windows trên một máy: Service tính `applies_to_this_user` theo cách nào.
+Tray gọi khi trẻ mở màn hình "Hôm nay con đã dùng gì" hoặc "Bố mẹ đã thay đổi gì" (F3, NT5). Cùng token X-OGK-Token như các đường khác. Tray gửi body rỗng {}.
+
+Service trả 200
+
+json
+{
+  "date": "2026-12-11",
+  "used_sec": 5400,
+  "top_apps":    [ { "name": "Minecraft", "used_sec": 2400 } ],
+  "top_domains": [ { "domain": "youtube.com", "count": 42 } ],
+  "blocked_count": 3,
+  "rule_changes": [
+    { "at": "2026-12-10T20:15:00+07:00", "set_by": "parent",
+      "what": "Hạn mức ngày thường", "old": "120 phút", "new": "90 phút" }
+  ]
+}
+Trường	Ý nghĩa
+date	Ngày của số liệu (giờ địa phương)
+used_sec	Tổng số giây đã dùng máy hôm nay
+top_apps	Tối đa 10 ứng dụng dùng nhiều nhất, giảm dần theo used_sec
+top_domains	Tối đa 10 tên miền cấp hai vào nhiều nhất, giảm dần theo count
+blocked_count	Số lần bị chặn hôm nay (ứng dụng + trang web)
+rule_changes	Nhật ký thay đổi luật, mới nhất trước. set_by dùng cùng giá trị như mục 3. Server chưa có nhật ký (US7) thì trả []
+
+Vì sao tên miền tính bằng count: Service chặn web bằng DNS nên chỉ biết máy hỏi tên miền bao nhiêu lần, không biết trẻ ở lại trang bao lâu. Trình duyệt còn nhớ tạm kết quả DNS, nên count là số ước lượng. Tray ghi rõ điều này trên màn hình.
+
+Yêu cầu NT5: số liệu phải cùng nguồn với báo cáo phụ huynh xem, tức là lấy từ chính các sự kiện Service gửi lên server.

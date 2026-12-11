@@ -1,6 +1,6 @@
 # OGK - Service GIẢ dùng để test Tray (Bước 4a)
 # Người viết: Nguyễn Ngọc Phương Vy
-# Làm đúng đặc tả giao tiếp Tray UI và Service v0.1. Service thật do bạn Vinh làm.
+# Làm đúng đặc tả giao tiếp Tray UI và Service v0.2 (IPC_CONTRACT.md). Service thật do bạn Vinh làm.
 #
 # Cài thư viện:  pip install -r requirements-test.txt   (fastapi, uvicorn - chỉ để test, Tray không cần)
 # Chạy:          python fake_service.py          (hạn mức 610 giây)
@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-# ============ 1. Cấu hình (đặc tả v0.1 mục 1) ============
+# ============ 1. Cấu hình (đặc tả mục 1) ============
 DIA_CHI = "127.0.0.1"   # CHỈ trong máy. Không dùng "0.0.0.0" (máy khác trong LAN sẽ gọi vào được)
 CONG = 47811
 FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
@@ -42,7 +42,7 @@ TOKEN = tao_va_ghi_token()
 
 
 # ============ 2. Trạng thái giả lập ============
-# Đếm giờ bằng time.monotonic() giống Service thật của A:
+# Đếm giờ bằng time.monotonic() giống Service thật của Vinh:
 # đồng hồ này chỉ chạy tới, không bị ảnh hưởng khi ai đó chỉnh giờ hệ thống.
 dem = {
     "con_lai": float(HAN_MUC_GIAY),  # số giây còn lại
@@ -52,6 +52,8 @@ dem = {
 }
 thong_bao_cho_gui = []   # notices chờ gửi cho Tray ở heartbeat kế tiếp
 yeu_cau_da_nhan = []     # các yêu cầu của trẻ (sau này Service thật gửi lên server)
+so_lan_chan_hom_nay = 2  # Bước 6: đếm số lần chặn (bắt đầu bằng 2 cho có dữ liệu mẫu)
+co_nhat_ky_luat = True   # Bước 6: True = trả nhật ký mẫu, False = trả danh sách rỗng (đổi bằng /test/doi-nhat-ky)
 
 
 def cap_nhat_dong_ho():
@@ -80,7 +82,7 @@ def cap_nhat_dong_ho():
             thong_bao_cho_gui.append({"type": "locked", "reason": "daily_quota_exhausted"})
 
 
-# ============ 3. Lỗi cùng dạng với server (đặc tả v0.1 mục 6) ============
+# ============ 3. Lỗi cùng dạng với server (đặc tả mục 6) ============
 class LoiOGK(Exception):
     def __init__(self, ma_http, code, message):
         self.ma_http, self.code, self.message = ma_http, code, message
@@ -118,7 +120,7 @@ def kiem_tra_token(x_ogk_token: Optional[str] = Header(default=None)):
         raise LoiOGK(401, "UNAUTHORIZED", "Token không hợp lệ")
 
 
-# ============ 4. Ba đường dẫn theo đặc tả v0.1 ============
+# ============ 4. Các đường dẫn theo đặc tả (IPC_CONTRACT.md) ============
 class DuLieuHeartbeat(BaseModel):
     windows_user: str
 
@@ -182,11 +184,44 @@ def ghep_doi(du_lieu: DuLieuGhep):
     raise LoiOGK(501, "NOT_IMPLEMENTED", "Server chưa có chức năng ghép đôi")
 
 
+@app.post("/v1/tray/transparency", dependencies=[Depends(kiem_tra_token)])
+def minh_bach():
+    """Đặc tả v0.2 mục 9.1 - Bước 6: dữ liệu cho màn hình minh bạch của trẻ (F3, NT5)."""
+    cap_nhat_dong_ho()
+    # Giả sử trước khi Service giả chạy, trẻ đã dùng 45 phút; cộng thêm phần dùng từ lúc chạy tới giờ.
+    da_dung = 45 * 60 + HAN_MUC_GIAY - math.ceil(dem["con_lai"])
+    return {
+        "date": time.strftime("%Y-%m-%d"),
+        "used_sec": da_dung,
+        # Thời gian từng ứng dụng chia theo tỉ lệ của tổng đã dùng, để cộng lại không vượt tổng
+        "top_apps": [
+            {"name": "Minecraft", "used_sec": da_dung * 5 // 10},
+            {"name": "Microsoft Word", "used_sec": da_dung * 3 // 10},
+            {"name": "Google Chrome", "used_sec": da_dung * 2 // 10},
+        ],
+        # Trang web: SỐ LẦN VÀO (DNS chỉ biết máy hỏi tên miền bao nhiêu lần, không biết ở lại bao lâu)
+        "top_domains": [
+            {"domain": "youtube.com", "count": 42},
+            {"domain": "wikipedia.org", "count": 17},
+            {"domain": "olm.vn", "count": 9},
+        ],
+        "blocked_count": so_lan_chan_hom_nay,
+        "rule_changes": [
+            {"at": "2026-12-10T20:15:00+07:00", "set_by": "parent",
+             "what": "Hạn mức ngày thường", "old": "120 phút", "new": "90 phút"},
+            {"at": "2026-12-09T19:02:00+07:00", "set_by": "parent",
+             "what": "Chặn nhóm trò chơi", "old": "Tắt", "new": "Bật"},
+        ] if co_nhat_ky_luat else [],
+    }
+
+
 # ============ 5. Đường dẫn CHỈ CÓ Ở SERVICE GIẢ (để test, không có trong đặc tả) ============
 # KHÔNG CHÉP SANG SERVICE THẬT: các đường dẫn /test/... không kiểm tra token,
 # ai trên máy cũng gọi được để tạo thông báo giả.
 @app.get("/test/chan-ung-dung")
 def test_chan_ung_dung():
+    global so_lan_chan_hom_nay
+    so_lan_chan_hom_nay += 1
     thong_bao_cho_gui.append({"type": "blocked_app", "subject": "game.exe",
                               "reason": "Ứng dụng nằm trong danh sách chặn theo mã tệp", "set_by": "parent"})
     return {"ok": True, "ghi_chu": "Tray sẽ hiện popup ở heartbeat kế tiếp (tối đa 5 giây)"}
@@ -194,6 +229,8 @@ def test_chan_ung_dung():
 
 @app.get("/test/chan-trang-web")
 def test_chan_trang_web():
+    global so_lan_chan_hom_nay
+    so_lan_chan_hom_nay += 1
     thong_bao_cho_gui.append({"type": "blocked_domain", "subject": "example-game.com",
                               "reason": "Chặn nhóm trò chơi theo cấu hình của phụ huynh", "set_by": "parent"})
     return {"ok": True, "ghi_chu": "Tray sẽ hiện popup ở heartbeat kế tiếp (tối đa 5 giây)"}
@@ -221,6 +258,14 @@ def test_tra_loi(dong_y: bool = True):
         thong_bao_cho_gui.append({"type": "time_added",
                                   "remaining_sec": math.ceil(dem["con_lai"]), "set_by": "parent"})
     return {"ok": True, "da_tra_loi": yc}
+
+
+@app.get("/test/doi-nhat-ky")
+def test_doi_nhat_ky():
+    """Bật/tắt nhật ký thay đổi luật mẫu, để thử trường hợp danh sách rỗng."""
+    global co_nhat_ky_luat
+    co_nhat_ky_luat = not co_nhat_ky_luat
+    return {"co_nhat_ky_luat": co_nhat_ky_luat}
 
 
 @app.get("/test/yeu-cau")

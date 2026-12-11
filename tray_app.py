@@ -1,4 +1,4 @@
-# OGK Tray UI - Bước 5: trẻ xin thêm giờ / báo chặn nhầm, nhận trả lời của bố mẹ (NT3)
+# OGK Tray UI - Bước 6: 3 màn hình minh bạch cho trẻ (F3, NT2, NT5)
 # Người viết: Nguyễn Ngọc Phương Vy
 # Cài thư viện:  pip install -r requirements.txt
 # Chạy:          python tray_app.py   (chạy fake_service.py trước, ở một Terminal khác)
@@ -15,6 +15,7 @@ import queue
 import threading
 import time
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -25,13 +26,13 @@ from PIL import Image, ImageDraw, ImageFont
 # False sẽ ẩn các mục "Thử: ..." và nút "Thoát" trong menu.
 CHE_DO_TEST = True
 
-# Kết nối tới Service (đặc tả v0.1 mục 1)
+# Kết nối tới Service (đặc tả mục 1)
 DIA_CHI_SERVICE = "http://127.0.0.1:47811"
 FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
 CHU_KY_HEARTBEAT = 5   # giây
 
 # ======== 1. Trạng thái ========
-# Cùng dạng kết quả heartbeat (đặc tả v0.1 mục 2). Được cập nhật mỗi lần heartbeat thành công.
+# Cùng dạng kết quả heartbeat (đặc tả mục 2). Được cập nhật mỗi lần heartbeat thành công.
 trang_thai = {
     "enrolled": True,
     "applies_to_this_user": True,
@@ -303,7 +304,7 @@ def bao_chan_nham(ten):
 
 def xu_ly_thong_bao():
     """Lấy hết notices trong trang_thai ra và hiện cho trẻ (NT4: không chặn im lặng).
-    Theo đặc tả v0.1 mục 3, mỗi notice chỉ được gửi một lần, nên Tray xử lý xong là bỏ."""
+    Theo đặc tả mục 3, mỗi notice chỉ được gửi một lần, nên Tray xử lý xong là bỏ."""
     global chan_gan_nhat
     while trang_thai["notices"]:
         tb = trang_thai["notices"].pop(0)
@@ -388,7 +389,7 @@ def mo_form_yeu_cau(loai, ten_bi_chan=None):
         so_phut = tk.IntVar(value=15)
         khung_phut = tk.Frame(form)
         khung_phut.pack()
-        for p in (15, 30, 60):                       # đặc tả v0.1: chỉ 15, 30 hoặc 60
+        for p in (15, 30, 60):                       # đặc tả mục 4: chỉ 15, 30 hoặc 60
             tk.Radiobutton(khung_phut, text=f"{p} phút", variable=so_phut, value=p).pack(side="left", padx=5)
     else:
         tk.Label(form, text="Trang web hoặc ứng dụng nào bị chặn nhầm?",
@@ -442,7 +443,7 @@ def tam_khoa_nut_yeu_cau(so_giay=10):
 
 
 def gui_yeu_cau(du_lieu, mo_ta):
-    """Chạy ở LUỒNG PHỤ: POST /v1/tray/requests (đặc tả v0.1 mục 4)."""
+    """Chạy ở LUỒNG PHỤ: POST /v1/tray/requests (đặc tả mục 4)."""
     ket_qua = None
     try:
         r = httpx.post(DIA_CHI_SERVICE + "/v1/tray/requests",
@@ -467,6 +468,162 @@ def nhan_ket_qua_gui(ket_qua, mo_ta):
     ve_lai_danh_sach_yeu_cau()
     hien_popup("Đã gửi cho bố mẹ", f"{mo_ta}.\nBố mẹ sẽ trả lời con sớm.",
                mau="green", tu_dong_dong_giay=10)
+
+
+# ============ 3d. Màn hình minh bạch cho trẻ (Bước 6: F3, NT2, NT5) ============
+# Lấy dữ liệu qua POST /v1/tray/transparency (đặc tả mục 9.1).
+cua_so_minh_bach = {}   # tên màn hình -> cửa sổ đang mở (để không mở trùng 2 cái)
+
+
+def dinh_dang_thoi_luong(so_giay):
+    """5400 -> '1 giờ 30 phút'; 1500 -> '25 phút'; 30 -> 'dưới 1 phút'."""
+    phut = (so_giay or 0) // 60
+    if phut < 1:
+        return "dưới 1 phút"
+    gio, phut = divmod(phut, 60)
+    if gio == 0:
+        return f"{phut} phút"
+    return f"{gio} giờ {phut} phút" if phut else f"{gio} giờ"
+
+
+def dinh_dang_luc(chuoi_iso):
+    """'2026-12-10T20:15:00+07:00' -> '20:15 ngày 10/12'. Lỗi thì trả nguyên chuỗi."""
+    try:
+        t = datetime.fromisoformat(chuoi_iso)
+        return f"{t:%H:%M} ngày {t:%d/%m}"
+    except (TypeError, ValueError):
+        return str(chuoi_iso) if chuoi_iso else "(không rõ lúc nào)"
+
+
+def mo_lai_neu_dang_mo(ten):
+    """Nếu màn hình này đang mở thì đưa lên trên và trả True (khỏi mở cái mới)."""
+    cs = cua_so_minh_bach.get(ten)
+    if cs is not None and cs.winfo_exists():
+        cs.deiconify()
+        cs.lift()
+        return True
+    return False
+
+
+def tao_cua_so(ten, tieu_de):
+    cs = tk.Toplevel(root)
+    cs.title(tieu_de)
+    cs.resizable(False, False)
+    cua_so_minh_bach[ten] = cs
+    tk.Label(cs, text=tieu_de, font=("Segoe UI", 14, "bold")).pack(padx=20, pady=(15, 5))
+    return cs
+
+
+def ve_thanh(cha, danh_sach, khoa_ten, khoa_so, cach_ghi, mau):
+    """Vẽ biểu đồ thanh ngang: tên | thanh màu | con số. Thanh dài nhất = mục lớn nhất."""
+    danh_sach = danh_sach[:10]                            # đề: top 10 - cắt ngay từ đầu
+    if not danh_sach:
+        tk.Label(cha, text="(chưa có)", fg="gray").pack(anchor="w", padx=25)
+        return
+    lon_nhat = max(m.get(khoa_so) or 0 for m in danh_sach) or 1
+    cao_moi_dong = 24
+    ve = tk.Canvas(cha, width=420, height=cao_moi_dong * len(danh_sach), highlightthickness=0)
+    for i, m in enumerate(danh_sach):
+        y = i * cao_moi_dong + 4
+        ten = str(m.get(khoa_ten, ""))[:18]
+        so = m.get(khoa_so) or 0
+        dai = max(2, int(170 * so / lon_nhat))
+        ve.create_text(5, y + 8, text=ten, anchor="w", font=("Segoe UI", 10))
+        ve.create_rectangle(150, y, 150 + dai, y + 16, fill=mau, outline="")
+        ve.create_text(150 + dai + 6, y + 8, text=cach_ghi(so), anchor="w", font=("Segoe UI", 9))
+    ve.pack(padx=20, anchor="w")
+
+
+def lay_du_lieu_minh_bach(ten_man_hinh):
+    """Chạy ở LUỒNG PHỤ: gọi Service, rồi nhờ luồng chính mở màn hình."""
+    du_lieu = None
+    try:
+        r = httpx.post(DIA_CHI_SERVICE + "/v1/tray/transparency",
+                       headers={"X-OGK-Token": doc_token() or ""}, json={}, timeout=2.0)
+        if r.status_code == 200:
+            du_lieu = r.json()
+        else:
+            print("Service trả lỗi khi lấy dữ liệu minh bạch:", r.status_code, r.text)
+    except (httpx.HTTPError, ValueError) as loi:
+        print("Không lấy được dữ liệu minh bạch:", loi)
+
+    if ten_man_hinh == "hom_nay":
+        viec_cho_cua_so.put(lambda: hien_hom_nay(du_lieu))
+    else:
+        viec_cho_cua_so.put(lambda: hien_nhat_ky_luat(du_lieu))
+
+
+def mo_man_hinh(ten_man_hinh):
+    """Chạy ở LUỒNG CHÍNH: đang mở thì đưa lên, chưa mở thì đi lấy dữ liệu."""
+    if not mo_lai_neu_dang_mo(ten_man_hinh):
+        threading.Thread(target=lay_du_lieu_minh_bach, args=(ten_man_hinh,), daemon=True).start()
+
+
+def hien_hom_nay(du_lieu):
+    """Màn hình 1: Hôm nay em đã dùng gì (F3, NT5)."""
+    if du_lieu is None:
+        hien_popup("Chưa xem được", "Con thử lại sau một chút nhé.", mau="red", tu_dong_dong_giay=10)
+        return
+    cs = tao_cua_so("hom_nay", "Hôm nay con đã dùng gì")
+
+    tk.Label(cs, text=f"Con đã dùng máy: {dinh_dang_thoi_luong(du_lieu.get('used_sec'))}",
+             font=("Segoe UI", 12)).pack(pady=(0, 10))
+
+    tk.Label(cs, text="Ứng dụng con dùng nhiều nhất", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20)
+    ve_thanh(cs, du_lieu.get("top_apps") or [], "name", "used_sec", dinh_dang_thoi_luong, "#4A90D9")
+
+    tk.Label(cs, text="Trang web con vào nhiều nhất", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20, pady=(10, 0))
+    ve_thanh(cs, du_lieu.get("top_domains") or [], "domain", "count", lambda n: f"{n} lần", "#7BC67B")
+
+    tk.Label(cs, text=f"Số lần bị chặn hôm nay: {du_lieu.get('blocked_count') or 0}",
+             font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20, pady=(10, 0))
+
+    tk.Label(cs, text="Bố mẹ cũng xem đúng những số liệu này.\n"
+                      "Số lần vào trang web là con số ước lượng.",
+             font=("Segoe UI", 9), fg="gray", justify="left").pack(anchor="w", padx=20, pady=(10, 0))
+    tk.Button(cs, text="Đóng", width=10, command=cs.destroy).pack(pady=15)
+
+
+def hien_nhat_ky_luat(du_lieu):
+    """Màn hình 2: Bố mẹ đã thay đổi gì (NT5: nhật ký thay đổi luật)."""
+    if du_lieu is None:
+        hien_popup("Chưa xem được", "Con thử lại sau một chút nhé.", mau="red", tu_dong_dong_giay=10)
+        return
+    cs = tao_cua_so("nhat_ky", "Bố mẹ đã thay đổi gì")
+    thay_doi = du_lieu.get("rule_changes") or []
+    if not thay_doi:
+        tk.Label(cs, text="Bố mẹ chưa thay đổi luật nào.", font=("Segoe UI", 10)).pack(padx=20, pady=10)
+    for td in thay_doi:
+        nguoi = NGUOI_DAT_LUAT.get(td.get("set_by"), "Bố mẹ")
+        dong = (f"{dinh_dang_luc(td.get('at'))}: {nguoi} đổi \"{td.get('what')}\"\n"
+                f"      từ {td.get('old')}  →  {td.get('new')}")
+        tk.Label(cs, text=dong, font=("Segoe UI", 10), justify="left").pack(anchor="w", padx=20, pady=4)
+    tk.Button(cs, text="Đóng", width=10, command=cs.destroy).pack(pady=15)
+
+
+def hien_thu_thap_gi():
+    """Màn hình 3: Ứng dụng này thu thập gì (NT2). Chữ viết sẵn, không cần gọi Service."""
+    if mo_lai_neu_dang_mo("thu_thap"):
+        return
+    cs = tao_cua_so("thu_thap", "OpenGuard Kids thu thập gì?")
+    tk.Label(cs, text="Có ghi lại:", font=("Segoe UI", 11, "bold"), fg="green").pack(anchor="w", padx=20)
+    tk.Label(cs, justify="left", font=("Segoe UI", 10), text=(
+        "• Tên ứng dụng con mở và con dùng bao lâu\n"
+        "• Tên trang web (chỉ tên chính, ví dụ youtube.com) và số lần vào\n"
+        "• Thời điểm xảy ra mỗi việc\n"
+        "• Số lần bị chặn và lý do\n"
+        "• Các yêu cầu con gửi cho bố mẹ")).pack(anchor="w", padx=30)
+    tk.Label(cs, text="KHÔNG bao giờ:", font=("Segoe UI", 11, "bold"), fg="red").pack(anchor="w", padx=20, pady=(10, 0))
+    tk.Label(cs, justify="left", font=("Segoe UI", 10), text=(
+        "• Ghi địa chỉ đầy đủ của trang web con xem\n"
+        "• Ghi tiêu đề cửa sổ con đang mở\n"
+        "• Ghi lại những phím con gõ\n"
+        "• Chụp màn hình")).pack(anchor="w", padx=30)
+    tk.Label(cs, justify="left", font=("Segoe UI", 10), text=(
+        "Thông tin được giữ tối đa 90 ngày, sau đó tự xóa.\n"
+        "Bố mẹ có thể xóa hết bất cứ lúc nào.\n"
+        "Chỉ bố mẹ con và con xem được những thông tin này.")).pack(anchor="w", padx=20, pady=(10, 0))
+    tk.Button(cs, text="Đóng", width=10, command=cs.destroy).pack(pady=15)
 
 
 cua_so_an_han = None   # cửa sổ đếm ngược 60 giây ân hạn
@@ -538,21 +695,41 @@ def bam_bao_chan_nham(icon, item):
     viec_cho_cua_so.put(lambda: mo_form_yeu_cau("wrong_block"))
 
 
+def bam_hom_nay(icon, item):
+    viec_cho_cua_so.put(lambda: mo_man_hinh("hom_nay"))
+
+
+def bam_nhat_ky_luat(icon, item):
+    viec_cho_cua_so.put(lambda: mo_man_hinh("nhat_ky"))
+
+
+def bam_thu_thap_gi(icon, item):
+    viec_cho_cua_so.put(hien_thu_thap_gi)
+
+
 def bam_thoat(icon, item):
-    # CHỈ ĐỂ TEST. Bản chính thức bỏ nút này.
+    # CHỈ ĐỂ TEST. Nút này ẩn khi CHE_DO_TEST = False.
     icon.stop()
     viec_cho_cua_so.put(root.destroy)
 
 
-menu = pystray.Menu(
+muc_menu = [
     pystray.MenuItem("Xem thời gian còn lại", bam_xem_gio, default=True),  # default = bấm chuột trái
     pystray.MenuItem("Xin thêm giờ", bam_xin_gio),
     pystray.MenuItem("Con nghĩ bị chặn nhầm", bam_bao_chan_nham),
+    pystray.MenuItem("Hôm nay con đã dùng gì", bam_hom_nay),
+    pystray.MenuItem("Bố mẹ đã thay đổi gì", bam_nhat_ky_luat),
+    pystray.MenuItem("OpenGuard Kids thu thập gì?", bam_thu_thap_gi),
     pystray.MenuItem("Giới thiệu", xem_gioi_thieu),
-    pystray.MenuItem("Thử: chặn ứng dụng", thu_chan_ung_dung, visible=CHE_DO_TEST),
-    pystray.MenuItem("Thử: chặn trang web", thu_chan_trang_web, visible=CHE_DO_TEST),
-    pystray.MenuItem("Thoát (chỉ để test)", bam_thoat, visible=CHE_DO_TEST),
-)
+]
+if CHE_DO_TEST:   # nhóm mục chỉ để test: có đường kẻ ngăn cách, và biến mất hẳn khi nộp
+    muc_menu += [
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Thử: chặn ứng dụng", thu_chan_ung_dung),
+        pystray.MenuItem("Thử: chặn trang web", thu_chan_trang_web),
+        pystray.MenuItem("Thoát (chỉ để test)", bam_thoat),
+    ]
+menu = pystray.Menu(*muc_menu)
 icon = pystray.Icon("ogk_tray", tao_hinh_icon("green"), "OpenGuard Kids", menu)
 
 
