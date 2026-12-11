@@ -9,6 +9,7 @@
 #   - Luồng heartbeat : 5 giây gọi Service một lần
 #   Các luồng phụ KHÔNG đụng vào cửa sổ, chỉ bỏ việc vào hàng đợi (queue) cho luồng chính làm.
 
+import ctypes
 import getpass
 import math
 import queue
@@ -24,7 +25,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 # Công tắc chế độ test: True khi đang làm, đổi thành False khi nộp.
 # False sẽ ẩn các mục "Thử: ..." và nút "Thoát" trong menu.
-CHE_DO_TEST = True
+CHE_DO_TEST = False
+
+# Công tắc khóa máy thật. False khi làm và test: chỉ in ra Terminal, không khóa
+# (nếu không, lúc test hết giờ máy sẽ bị khóa lại liên tục 5 giây một lần).
+# Khi demo / nộp: CHE_DO_TEST = False và KHOA_MAY_THAT = True.
+KHOA_MAY_THAT = True
 
 # Kết nối tới Service (đặc tả mục 1)
 DIA_CHI_SERVICE = "http://127.0.0.1:47811"
@@ -50,6 +56,11 @@ LY_DO_KHOA = {
     "grace_period_60s": "Hết giờ rồi, con lưu bài ngay nhé.",
 }
 LY_DO_MAC_DINH = "Máy đang tạm khóa theo cài đặt của bố mẹ."
+
+# NT6: khi máy bị khóa vẫn chỉ cho trẻ đường cầu cứu (Windows không có nút gọi khẩn cấp như điện thoại)
+DONG_KHAN_CAP = ("Nếu con cần giúp đỡ khẩn cấp, hãy dùng điện thoại gọi:\n"
+                 "111 - Tổng đài bảo vệ trẻ em      112 - Cứu nạn\n"
+                 "113 - Công an      114 - Cứu hỏa      115 - Cấp cứu")
 
 # Đổi set_by (ai đặt luật) ra chữ cho trẻ đọc (NT4: nói rõ ai đặt luật)
 NGUOI_DAT_LUAT = {
@@ -175,15 +186,29 @@ def moi_giay():
     root.after(1000, moi_giay)  # hẹn 1 giây nữa chạy lại
 
 
+dang_thoat = False   # True khi cửa sổ đã bị hủy để thoát -> không làm thêm việc nào nữa
+
+
 def kiem_tra_hang_doi():
-    """Mỗi 0.1 giây, lấy việc mà luồng icon gửi sang rồi làm."""
+    """Mỗi 0.1 giây, lấy việc mà các luồng phụ gửi sang rồi làm."""
     while True:
         try:
             viec = viec_cho_cua_so.get_nowait()
         except queue.Empty:
             break
         viec()
+        if dang_thoat:
+            # Cửa sổ đã bị hủy: dừng hẳn. Nếu làm tiếp (ví dụ một heartbeat vừa về)
+            # sẽ đụng vào nhãn đã bị hủy và báo lỗi "invalid command name".
+            return
     root.after(100, kiem_tra_hang_doi)
+
+
+def thoat_han():
+    """Chạy ở LUỒNG CHÍNH: đánh dấu đang thoát rồi hủy cửa sổ."""
+    global dang_thoat
+    dang_thoat = True
+    root.destroy()
 
 
 def hien_cua_so():
@@ -248,6 +273,21 @@ def nhan_heartbeat(kq):
     cap_nhat_giao_dien()
     cap_nhat_an_han()
     xu_ly_thong_bao()
+    khoa_may_neu_can()
+
+
+def khoa_may_neu_can():
+    """Chạy ở LUỒNG CHÍNH sau mỗi heartbeat. Service bảo khóa (should_lock) thì Tray khóa màn hình.
+    Service chạy ở Session 0 nên không tự khóa được màn hình của trẻ; Tray chạy trong phiên của trẻ nên làm được.
+    Trẻ mở khóa mà Service vẫn bảo khóa -> heartbeat kế tiếp (tối đa 5 giây) khóa lại.
+    Mất kết nối thì KHÔNG khóa: Tray không tự quyết định, chỉ làm theo Service."""
+    if mat_ket_noi or not trang_thai["should_lock"]:
+        return
+    if KHOA_MAY_THAT:
+        # Màn hình khóa chuẩn của Windows: không che thêm gì, không chặn chức năng hệ thống (NT6)
+        ctypes.windll.user32.LockWorkStation()
+    else:
+        print("[TEST] Lẽ ra máy sẽ khóa ở đây (KHOA_MAY_THAT = False)")
 
 
 # ============ 3b. Popup (Bước 3) ============
@@ -333,7 +373,9 @@ def xu_ly_thong_bao():
                        mau="red", nut_phu=("Con nghĩ bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
 
         elif loai == "locked":
-            hien_popup("Máy đã khóa", LY_DO_KHOA.get(tb.get("reason"), LY_DO_MAC_DINH), mau="red")
+            hien_popup("Máy đã khóa",
+                       LY_DO_KHOA.get(tb.get("reason"), LY_DO_MAC_DINH) + "\n\n" + DONG_KHAN_CAP,
+                       mau="red")
 
         elif loai == "request_answered":            # Bước 5: bố mẹ trả lời yêu cầu (NT3)
             dong_y = tb.get("decision") == "approved"
@@ -707,10 +749,15 @@ def bam_thu_thap_gi(icon, item):
     viec_cho_cua_so.put(hien_thu_thap_gi)
 
 
+def thu_khoa_may(icon, item):
+    # Khóa thật ĐÚNG 1 LẦN, để xem màn hình khóa chuẩn của Windows (kiểm tra NT6) mà không bị khóa lặp lại
+    ctypes.windll.user32.LockWorkStation()
+
+
 def bam_thoat(icon, item):
     # CHỈ ĐỂ TEST. Nút này ẩn khi CHE_DO_TEST = False.
     icon.stop()
-    viec_cho_cua_so.put(root.destroy)
+    viec_cho_cua_so.put(thoat_han)
 
 
 muc_menu = [
@@ -727,6 +774,7 @@ if CHE_DO_TEST:   # nhóm mục chỉ để test: có đường kẻ ngăn cách
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Thử: chặn ứng dụng", thu_chan_ung_dung),
         pystray.MenuItem("Thử: chặn trang web", thu_chan_trang_web),
+        pystray.MenuItem("Thử: khóa máy 1 lần", thu_khoa_may),
         pystray.MenuItem("Thoát (chỉ để test)", bam_thoat),
     ]
 menu = pystray.Menu(*muc_menu)
