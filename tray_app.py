@@ -25,12 +25,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 # Công tắc chế độ test: True khi đang làm, đổi thành False khi nộp.
 # False sẽ ẩn các mục "Thử: ..." và nút "Thoát" trong menu.
-CHE_DO_TEST = False
+CHE_DO_TEST = True
 
 # Công tắc khóa máy thật. False khi làm và test: chỉ in ra Terminal, không khóa
 # (nếu không, lúc test hết giờ máy sẽ bị khóa lại liên tục 5 giây một lần).
 # Khi demo / nộp: CHE_DO_TEST = False và KHOA_MAY_THAT = True.
-KHOA_MAY_THAT = True
+KHOA_MAY_THAT = False
 
 # Kết nối tới Service (đặc tả mục 1)
 DIA_CHI_SERVICE = "http://127.0.0.1:47811"

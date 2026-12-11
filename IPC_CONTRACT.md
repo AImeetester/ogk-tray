@@ -1,10 +1,10 @@
-Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.2
+Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.4
 	
-Phiên bản	v0.2 (v0.1 + mục 9)
+Phiên bản	v0.4 (v0.1 + mục 8 mới + mục 9 + mục 10)
 Tray UI	Nguyễn Ngọc Phương Vy (ogk-tray)
 Service	Vinh (ogk-agent-service)
 
-Tài liệu này liệt kê những gì Tray UI cần Service cung cấp để làm đủ các yêu cầu NT1, NT3, NT4, NT5, cảnh báo giờ của F1 và màn hình "Hôm nay em đã dùng gì" của F3. Service và Tray nói chuyện qua HTTP trên máy của trẻ (127.0.0.1). Cách Service làm bên trong (đếm giờ, chặn, khóa máy, xử lý khi mất Tray) do người làm Service tự quyết.
+Tài liệu này liệt kê những gì Tray UI cần Service cung cấp để làm đủ các yêu cầu NT1, NT3, NT4, NT5, cảnh báo giờ của F1 và màn hình "Hôm nay em đã dùng gì" của F3. Service và Tray nói chuyện qua HTTP trên máy của trẻ (127.0.0.1). Cách Service làm bên trong (đếm giờ, chặn) do người làm Service tự quyết, trừ các điểm nhóm đã chốt ở mục 8 và mục 10.
 
 1. Kết nối
 Mục	Quy định
@@ -41,9 +41,9 @@ json
 }
 Trường	Ý nghĩa	Tray dùng để
 enrolled	Máy đã ghép đôi với phụ huynh chưa	false: icon xám, hiện mục "Nhập mã ghép"
-applies_to_this_user	Luật có áp cho tài khoản này không. Service tự quyết cách tính	false: icon xám, ghi "Không áp dụng cho tài khoản này"
+applies_to_this_user	Luật có áp cho tài khoản này không. Cách tính: mục 8.2	false: icon xám, ghi "Không áp dụng cho tài khoản này"
 remaining_sec	Số giây còn lại trong ngày (null nếu không áp dụng)	Hiện giờ còn lại ở tooltip
-should_lock	Service đang/sắp khóa máy	Hiện lý do khóa
+should_lock	Service đang/sắp khóa máy	Hiện lý do khóa và khóa màn hình (mục 10)
 lock_reason	Lý do khóa, dùng đúng tên trong code: daily_quota_exhausted, outside_allowed_schedule, grace_period_60s	Đổi sang câu tiếng Việt cho trẻ đọc
 grace_remaining_sec	Số giây ân hạn còn lại trước khi khóa, khi đang trong 60 giây ân hạn (F1). Các lúc khác là null	Hiện đồng hồ đếm ngược "Lưu bài ngay, còn 45 giây"
 notices	Các thông báo mới cho trẻ (mục 3)	Hiện thông báo hoặc cửa sổ giải thích
@@ -135,17 +135,38 @@ Theo thứ tự ưu tiên. Việc 1–2 gấp nhất vì thiếu chúng thì Ser
 [ ] 4. Làm /v1/tray/requests (mục 4).
 [ ] 5. Làm /v1/tray/enroll, trước mắt chỉ trả 501 (mục 5).
 [ ] 6. Làm /v1/tray/transparency (mục 9.1). Nhật ký thay đổi luật chưa có từ server thì trả [].
+[ ] 7. Nhận sự kiện khóa/mở khóa phiên của Windows để truyền is_screen_locked vào run_once() (mục 10).
+[ ] 8. Không có Tray quá 15 giây: tạm dừng thực thi thay vì tắt hẳn, ghi sự kiện tray_ui_unavailable (mục 8.1).
+[ ] 9. Tính applies_to_this_user theo tên tài khoản trẻ đã cấu hình và người đang đăng nhập (mục 8.2).
 
-Người làm Tray sẽ thử bằng một Service giả chạy đúng đặc tả này (fake_service.py), nên hai bên làm song song được, không phải chờ nhau.
+Người làm Tray sẽ thử bằng một Service giả chạy đúng đặc tả này (fake_service.py), nên hai bên làm song song được.
 
-8. Để bàn sau
-Route server để Service nhận câu trả lời của phụ huynh và lệnh "+15 phút" (định dạng thông báo gửi cho Tray đã có ở mục 3).
-Màn hình "Hôm nay em đã dùng gì" (NT5) lấy dữ liệu từ đâu. Đã chốt ở mục 9.
-Khi không có Tray: Service tự dừng hẳn hay tạm dừng. Lưu ý lúc vừa bật máy chưa ai đăng nhập thì chưa có Tray.
-Nhiều tài khoản Windows trên một máy: Service tính applies_to_this_user theo cách nào.
+8. Quyết định thêm và phụ thuộc (v0.4)
+8.1 Khi không có Tray
+
+Đề (chống lạm dụng): "Nếu không thể hiển thị biểu tượng, agent phải tự dừng."
+
+Quá 15 giây không có heartbeat, Service tạm dừng thực thi: không chặn, không đếm giờ, không yêu cầu khóa. Service ghi sự kiện tray_ui_unavailable và gửi lên server để phụ huynh thấy. Khi Tray báo sống lại thì Service áp luật tiếp.
+
+Service không tắt hẳn tiến trình: lúc vừa bật máy chưa ai đăng nhập thì chưa có Tray, nếu tắt hẳn thì Service Recovery của SCM sẽ khởi động lại liên tục.
+
+Tray chạy bằng tài khoản của trẻ nên trẻ tắt được (ví dụ bằng Task Manager). Đây là chủ ý theo đề: không có chế độ ẩn. Bù lại, mỗi lần Tray bị tắt đều được ghi nhận và báo cho phụ huynh.
+
+8.2 Nhiều tài khoản Windows trên một máy
+
+Lúc cài đặt, ghi tên tài khoản Windows của trẻ vào cấu hình Service. Service tự lấy người đang đăng nhập bằng win32ts.WTSQuerySessionInformation; trùng tên trẻ thì applies_to_this_user = true, khác thì false (ví dụ tài khoản quản trị của phụ huynh).
+
+Service không dựa vào windows_user do Tray gửi để quyết định áp luật, vì trẻ có thể tự gửi tên giả. Trường đó chỉ dùng để đối chiếu và ghi nhận.
+
+8.3 Phụ thuộc server
+
+Các việc dưới đây là giữa Service (Vinh) và server (Sang), qua các API /device/**. Tray đã xử lý sẵn trường hợp chưa có.
+
+Mục trong đặc tả	Cần từ server	Tray khi chưa có
+Mục 3: request_answered, time_added	Câu trả lời của phụ huynh, lệnh "+15 phút"	Yêu cầu hiện "Đang chờ bố mẹ"
+Mục 5: /v1/tray/enroll	Route ghép đôi cho agent	Service trả 501, Tray báo chưa sẵn sàng
+Mục 9.1: rule_changes	Nhật ký kiểm toán (US7)	Hiện "Bố mẹ chưa thay đổi luật nào."
 9. Bổ sung trong v0.2
-
-Tray và Vinh đã thống nhất. Mục này trả lời câu hỏi "Màn hình 'Hôm nay em đã dùng gì' (NT5) lấy dữ liệu từ đâu" ở mục 8.
 
 9.1 Dữ liệu minh bạch cho trẻ: POST /v1/tray/transparency
 
@@ -176,3 +197,16 @@ rule_changes	Nhật ký thay đổi luật, mới nhất trước. set_by dùng 
 Vì sao tên miền tính bằng count: Service chặn web bằng DNS nên chỉ biết máy hỏi tên miền bao nhiêu lần, không biết trẻ ở lại trang bao lâu. Trình duyệt còn nhớ tạm kết quả DNS, nên count là số ước lượng. Tray ghi rõ điều này trên màn hình.
 
 Yêu cầu NT5: số liệu phải cùng nguồn với báo cáo phụ huynh xem, tức là lấy từ chính các sự kiện Service gửi lên server.
+
+10. Khóa màn hình (v0.3)
+
+
+Việc	Ai làm	Cách làm
+Khóa màn hình	Tray	Mỗi heartbeat có should_lock: true thì Tray gọi LockWorkStation() (màn hình khóa chuẩn của Windows). Trẻ mở khóa mà Service vẫn trả true thì heartbeat kế tiếp (tối đa 5 giây) khóa lại. Mất kết nối với Service thì Tray không khóa
+Biết máy đang khóa để không đếm giờ (F1)	Service	Nhận sự kiện SERVICE_CONTROL_SESSIONCHANGE của Windows (WTS_SESSION_LOCK = 7, WTS_SESSION_UNLOCK = 8) qua pywin32, truyền vào run_once(is_screen_locked=...)
+
+Vì sao Service không tự khóa: Windows Service chạy ở Session 0, tách khỏi màn hình của người dùng, nên LockWorkStation() gọi từ Service không khóa được màn hình của trẻ. Tray chạy trong phiên của trẻ nên làm được.
+
+NT6: Tray dùng màn hình khóa chuẩn của Windows, không tự vẽ cửa sổ che kín màn hình, nên không chặn chức năng hệ thống. Popup "Máy đã khóa" ghi kèm số điện thoại khẩn cấp 111, 112, 113, 114, 115.
+
+Không thêm trường mới: should_lock đã có ở mục 2.
