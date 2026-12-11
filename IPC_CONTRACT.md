@@ -139,7 +139,7 @@ Theo thứ tự ưu tiên. Việc 1–2 gấp nhất vì thiếu chúng thì Ser
 [ ] 8. Không có Tray quá 15 giây: tạm dừng thực thi thay vì tắt hẳn, ghi sự kiện tray_ui_unavailable (mục 8.1).
 [ ] 9. Tính applies_to_this_user theo tên tài khoản trẻ đã cấu hình và người đang đăng nhập (mục 8.2).
 
-Người làm Tray sẽ thử bằng một Service giả chạy đúng đặc tả này (fake_service.py), nên hai bên làm song song được.
+Người làm Tray sẽ thử bằng một Service giả chạy đúng đặc tả này (fake_service.py), nên hai bên làm song song được, không phải chờ nhau.
 
 8. Quyết định thêm và phụ thuộc (v0.4)
 8.1 Khi không có Tray
@@ -167,6 +167,8 @@ Mục 3: request_answered, time_added	Câu trả lời của phụ huynh, lệnh
 Mục 5: /v1/tray/enroll	Route ghép đôi cho agent	Service trả 501, Tray báo chưa sẵn sàng
 Mục 9.1: rule_changes	Nhật ký kiểm toán (US7)	Hiện "Bố mẹ chưa thay đổi luật nào."
 9. Bổ sung trong v0.2
+
+Tray và Vinh đã thống nhất. Mục này quy định màn hình "Hôm nay em đã dùng gì" (F3, NT5) lấy dữ liệu từ đâu.
 
 9.1 Dữ liệu minh bạch cho trẻ: POST /v1/tray/transparency
 
@@ -200,6 +202,7 @@ Yêu cầu NT5: số liệu phải cùng nguồn với báo cáo phụ huynh xem
 
 10. Khóa màn hình (v0.3)
 
+Đề, tài liệu API và code ban đầu chưa ghi rõ ai khóa màn hình; nhóm đã chốt như sau.
 
 Việc	Ai làm	Cách làm
 Khóa màn hình	Tray	Mỗi heartbeat có should_lock: true thì Tray gọi LockWorkStation() (màn hình khóa chuẩn của Windows). Trẻ mở khóa mà Service vẫn trả true thì heartbeat kế tiếp (tối đa 5 giây) khóa lại. Mất kết nối với Service thì Tray không khóa
