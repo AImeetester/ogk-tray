@@ -535,6 +535,8 @@ def dinh_dang_luc(chuoi_iso):
     """'2026-12-10T20:15:00+07:00' -> '20:15 ngày 10/12'. Lỗi thì trả nguyên chuỗi."""
     try:
         t = datetime.fromisoformat(chuoi_iso)
+        if t.tzinfo is not None:
+            t = t.astimezone()      # phòng khi nhận giờ UTC ('...Z'): đổi sang giờ của máy
         return f"{t:%H:%M} ngày {t:%d/%m}"
     except (TypeError, ValueError):
         return str(chuoi_iso) if chuoi_iso else "(không rõ lúc nào)"
@@ -640,8 +642,11 @@ def hien_nhat_ky_luat(du_lieu):
         tk.Label(cs, text="Bố mẹ chưa thay đổi luật nào.", font=("Segoe UI", 10)).pack(padx=20, pady=10)
     for td in thay_doi:
         nguoi = NGUOI_DAT_LUAT.get(td.get("set_by"), "Bố mẹ")
+        # Phòng khi Service gửi null (đặc tả 9.2 quy định luôn là chuỗi)
+        cu = td.get("old") or "Chưa có"
+        moi = td.get("new") or "Dùng lại luật chung"
         dong = (f"{dinh_dang_luc(td.get('at'))}: {nguoi} đổi \"{td.get('what')}\"\n"
-                f"      từ {td.get('old')}  →  {td.get('new')}")
+                f"      từ {cu}  →  {moi}")
         tk.Label(cs, text=dong, font=("Segoe UI", 10), justify="left").pack(anchor="w", padx=20, pady=4)
     tk.Button(cs, text="Đóng", width=10, command=cs.destroy).pack(pady=15)
 
