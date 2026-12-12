@@ -1,12 +1,12 @@
-# Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.5
+# Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.6
 
 | | |
 |---|---|
-| Phiên bản | v0.5 (v0.4 + mục 9.2, cập nhật mục 7 và 8.3 theo server hiện tại) |
+| Phiên bản | v0.6 (v0.5 + mục 4: giữ 15/30/60 phút, lời nhắn, báo chặn nhầm cả ứng dụng và trang web, kèm bảng đề nghị server thêm cho đồng bộ; lỗi `TOO_MANY_PENDING`, kết quả `expired`; Service chỉ ghi token sau khi mở được cổng) |
 | Tray UI | Nguyễn Ngọc Phương Vy (ogk-tray) |
 | Service | Vinh (ogk-agent-service) |
 
-Tài liệu này liệt kê những gì Tray UI cần Service cung cấp để làm đủ các yêu cầu NT1, NT3, NT4, NT5, cảnh báo giờ của F1 và màn hình "Hôm nay em đã dùng gì" của F3. Service và Tray nói chuyện qua HTTP trên máy của trẻ (127.0.0.1). Cách Service làm bên trong (đếm giờ, chặn) do người làm Service tự quyết, trừ các điểm nhóm đã chốt ở mục 8 và mục 10.
+Tài liệu này liệt kê những gì Tray UI cần Service cung cấp để làm đủ các yêu cầu NT1, NT3, NT4, NT5, cảnh báo giờ của F1 và màn hình "Hôm nay em đã dùng gì" của F3. Service và Tray nói chuyện qua HTTP trên máy của trẻ (127.0.0.1). Cách Service làm bên trong (đếm giờ, chặn) do người làm Service tự quyết, trừ các điểm ở mục 8 và mục 10.
 
 ## 1. Kết nối
 
@@ -15,7 +15,7 @@ Tài liệu này liệt kê những gì Tray UI cần Service cung cấp để l
 | Giao thức | HTTP, dữ liệu JSON |
 | Địa chỉ | `http://127.0.0.1:47811` (chỉ trong máy, máy khác không gọi được) |
 | Ai mở cổng | Service. Tray là bên gọi tới |
-| Token | Mỗi lần khởi động, Service tạo một chuỗi ngẫu nhiên và ghi vào `C:\ProgramData\OGK\Tray\ipc_token.txt`. Tài khoản thường phải đọc được file này |
+| Token | Mỗi lần khởi động, Service tạo một chuỗi ngẫu nhiên và ghi vào `C:\ProgramData\OGK\Tray\ipc_token.txt`. Tài khoản thường phải đọc được file này. **Chỉ ghi file khi đã chắc mở được cổng** (cổng bận thì không ghi), nếu không Tray sẽ đọc token mới trong khi đang nói chuyện với Service cũ và bị 401 |
 | Gửi token | Tray gửi kèm mỗi request trong header `X-OGK-Token`. Sai hoặc thiếu thì Service trả 401 |
 
 Tất cả đường gọi đều là `POST`, bắt đầu bằng `/v1/tray/`.
@@ -78,7 +78,7 @@ Khi có việc trẻ cần biết, Service cất một thông báo vào danh sá
 | `blocked_app` | Vừa chặn một ứng dụng | `subject` = tên tiến trình, `reason`, `set_by` |
 | `blocked_domain` | Vừa chặn một trang web | `subject` = tên miền cấp hai, `reason`, `set_by` |
 | `locked` | Vừa khóa máy | `reason` = `lock_reason` |
-| `request_answered` | Phụ huynh đã trả lời yêu cầu của trẻ (NT3: mọi yêu cầu có phản hồi) | `request_id` (từ mục 4), `decision` = `approved`/`denied`, `reason`, `set_by` |
+| `request_answered` | Phụ huynh đã trả lời yêu cầu của trẻ (NT3: mọi yêu cầu có phản hồi) | `request_id` (từ mục 4), `decision` = `approved` / `denied` / `expired` (yêu cầu hết hạn, phụ huynh chưa trả lời), `reason` (lời nhắn của phụ huynh, có thể `null`), `set_by` |
 | `time_added` | Phụ huynh cộng thêm giờ (duyệt yêu cầu hoặc lệnh khẩn "+15 phút") | `remaining_sec` = số giây còn lại mới, `set_by` |
 
 Hai loại `request_answered` và `time_added` cần dữ liệu từ server. Service để sẵn hai loại này nhưng chỉ gửi khi server đã có route tương ứng.
@@ -87,26 +87,57 @@ Hai loại `request_answered` và `time_added` cần dữ liệu từ server. Se
 
 ## 4. Yêu cầu của trẻ: `POST /v1/tray/requests`
 
-Trẻ bấm "Xin thêm giờ" hoặc "Con nghĩ trang này bị chặn nhầm" trên Tray (NT3). Service nhận và ghi lại, sau này gửi lên server cho phụ huynh duyệt.
+Trẻ bấm "Xin thêm giờ" hoặc "Con nghĩ trang web/ứng dụng này bị chặn nhầm" trên Tray (NT3). Service nhận, gửi lên server cho phụ huynh duyệt, và báo kết quả lại bằng notice `request_answered` (mục 3).
+
+Thay đổi ở v0.6 so với v0.5:
+
+- Giữ như v0.5: **xin 15 / 30 / 60 phút**, **lời nhắn của trẻ**, **báo chặn nhầm cho cả ứng dụng và trang web** (nút "Con nghĩ trang web/ứng dụng này bị chặn nhầm" có ở cả popup chặn ứng dụng và popup chặn trang web). Bị chặn ứng dụng hay trang web thì trẻ đều có quyền phản hồi như nhau (NT3).
+- Server hiện chỉ có 15 phút, chưa có lời nhắn và chỉ nhận báo chặn nhầm trang web. **Nhóm đề nghị Sang thêm để đồng bộ** (xem bảng đổi sang server bên dưới).
+- `subject` được quy định rõ dạng: tên miền hoặc tên file `.exe`, Tray tự chuẩn hóa.
+- Thêm lỗi `TOO_MANY_PENDING` và kết quả `expired` cho khớp server.
 
 **Tray gửi**
 
 ```json
-{ "type": "more_time", "subject": null, "minutes": 15, "note": "Con cần làm nốt bài tập" }
+{ "type": "more_time", "subject": null, "minutes": 30, "note": "Con cần làm nốt bài tập nhóm" }
+{ "type": "wrong_block", "subject": "vi.wikipedia.org", "minutes": null, "note": "Trang này để tra bài" }
+{ "type": "wrong_block", "subject": "scratch.exe", "minutes": null, "note": "Con dùng để làm bài Tin học" }
 ```
 
 | Trường | Quy định |
 |---|---|
-| `type` | `more_time` (xin thêm giờ) hoặc `wrong_block` (báo chặn nhầm) |
-| `subject` | `wrong_block`: tên miền hoặc tên ứng dụng bị chặn. `more_time`: `null` |
-| `minutes` | Chỉ với `more_time`: 15, 30 hoặc 60 |
-| `note` | Lời nhắn của trẻ, không bắt buộc, tối đa 200 ký tự |
+| `type` | `more_time` (xin thêm giờ) hoặc `wrong_block` (báo chặn nhầm một ứng dụng hoặc trang web) |
+| `subject` | `wrong_block`: **tên file `.exe`** (chỉ tên file, viết thường, ví dụ `scratch.exe`; không gửi đường dẫn thư mục, NT2) hoặc **tên miền** (viết thường, không có `http://`, đường dẫn hay cổng). Kết thúc bằng `.exe` là ứng dụng, còn lại là trang web. Tray tự chuẩn hóa. `more_time`: `null` |
+| `minutes` | `more_time`: 15, 30 hoặc 60. `wrong_block`: `null` |
+| `note` | Lời nhắn của trẻ, không bắt buộc (`null`), tối đa 200 ký tự |
+
+Không có trường nào khác. Sai dạng hoặc thừa trường thì Service trả 400 `VALIDATION_FAILED`.
 
 **Service trả 202** (đã nhận, sẽ xử lý sau)
 
 ```json
 { "request_id": "c1d2e3f4-…", "status": "queued" }
 ```
+
+**Lỗi riêng của mục này**
+
+| Mã | Khi nào | Tray hiện |
+|---|---|---|
+| 409 `TOO_MANY_PENDING` | Đã có 3 yêu cầu cùng loại đang chờ (giới hạn của server) | "Con đang có 3 yêu cầu loại này chờ bố mẹ trả lời" |
+| 400 `VALIDATION_FAILED` | Sai dạng (thiếu tên, số phút lạ, lời nhắn quá 200 ký tự…) | "Chưa gửi được" |
+
+**Service đổi sang server** (`POST /child-view/requests`, kèm `Idempotency-Key`):
+
+| Tray | Server hiện tại | Đề nghị Sang thêm |
+|---|---|---|
+| `more_time` | `{"type": "ADDITIONAL_TIME"}` (luôn 15 phút) | Trường `minutes` (15 / 30 / 60); phụ huynh đồng ý thì lệnh cộng đúng số phút đó |
+| `wrong_block` + tên miền | `{"type": "BLOCKED_SITE", "domain": subject}` | Không đổi |
+| `wrong_block` + tên `.exe` | Chưa có | Loại `BLOCKED_APP` kèm trường tên ứng dụng (đề xuất `executable`); phụ huynh đồng ý thì cho phép ứng dụng đó, giống `BLOCKED_SITE` với tên miền |
+| `note` | Chưa có chỗ lưu | Trường `note` (tối đa 200 ký tự) trong `ChildRequestCreate` và `ChildRequest`, để Dashboard hiện cho phụ huynh đọc |
+
+**Khi server chưa thêm:** Service gửi `ADDITIONAL_TIME` (15 phút) và bỏ `note`; báo chặn nhầm ứng dụng thì Service giữ lại, chưa gửi được lên server. Tray vẫn chạy bình thường nhưng phụ huynh chỉ thấy "xin 15 phút", không đọc được lời nhắn và không thấy báo chặn nhầm ứng dụng. Sang chốt tên trường thì cập nhật bảng này.
+
+Server trả trạng thái `APPROVED` / `REJECTED` / `EXPIRED` và `decision_note` (lời nhắn của phụ huynh). Service gửi lại cho Tray qua notice `request_answered` với `decision` = `approved` / `denied` / `expired`, `reason` = `decision_note`. Đồng ý xin thêm giờ thì server tạo lệnh cộng giờ; khi máy làm xong, Service gửi thêm notice `time_added`.
 
 Service ghi sự kiện `unlock_request` (kiểu đã có trong danh sách F3) vào `events_queue`.
 
@@ -154,7 +185,7 @@ Theo thứ tự ưu tiên. Việc 1–2 gấp nhất vì thiếu chúng thì Ser
 - [ ] 1. Mở HTTP server tại `127.0.0.1:47811`, tạo token và ghi ra file (mục 1).
 - [ ] 2. Làm `/v1/tray/heartbeat`: gọi `mark_tray_alive()`, trả trạng thái từ kết quả `run_once()` gần nhất (mục 2). Riêng `grace_remaining_sec` tính bằng 60 trừ `grace_used_sec` của `ScreenTimeTracker` khi `lock_reason` là `grace_period_60s`. Bỏ dòng `mark_tray_alive()` giả lập trong `win_service.py`.
 - [ ] 3. Thêm thông báo vào `notices` khi cảnh báo giờ, chặn ứng dụng, chặn trang web, khóa máy (mục 3).
-- [ ] 4. Làm `/v1/tray/requests` (mục 4).
+- [ ] 4. Làm `/v1/tray/requests` (mục 4, **đã đổi ở v0.6**): nhận `type`, `subject`, `minutes`, `note`; `subject` là tên miền hoặc tên `.exe`; giới hạn 3 yêu cầu đang chờ mỗi loại; gửi lên `POST /child-view/requests` theo bảng đổi.
 - [ ] 5. Làm `/v1/tray/enroll` (mục 5): server đã có route ghép đôi `POST /device/enrollments` (US2), nên gọi route này và trả 200 / 409 / 422 theo kết quả. Chưa làm kịp thì tạm trả 501.
 - [ ] 6. Làm `/v1/tray/transparency` (mục 9.1, 9.2). Nhật ký thay đổi luật lấy từ `GET /child-view/policy-history` của server (US3 đã có).
 - [ ] 7. Nhận sự kiện khóa/mở khóa phiên của Windows để truyền `is_screen_locked` vào `run_once()` (mục 10).
@@ -193,7 +224,7 @@ Các việc dưới đây là giữa Service (Vinh) và server (Sang), qua các 
 
 ## 9. Bổ sung trong v0.2
 
-Tray và Vinh đã thống nhất. Mục này quy định màn hình "Hôm nay em đã dùng gì" (F3, NT5) lấy dữ liệu từ đâu.
+Mục này quy định màn hình "Hôm nay em đã dùng gì" (F3, NT5) lấy dữ liệu từ đâu.
 
 ### 9.1 Dữ liệu minh bạch cho trẻ: `POST /v1/tray/transparency`
 
@@ -258,7 +289,7 @@ Quy tắc chung:
 
 ## 10. Khóa màn hình (v0.3)
 
-Đề, tài liệu API và code ban đầu chưa ghi rõ ai khóa màn hình; nhóm đã chốt như sau.
+Đề, tài liệu API và code ban đầu chưa ghi rõ ai khóa màn hình.
 
 | Việc | Ai làm | Cách làm |
 |---|---|---|

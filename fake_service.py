@@ -9,6 +9,7 @@
 
 import math
 import secrets
+import socket
 import sys
 import time
 import uuid
@@ -19,7 +20,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 # ============ 1. Cấu hình (đặc tả mục 1) ============
@@ -29,16 +30,26 @@ FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
 HAN_MUC_GIAY = int(sys.argv[1]) if len(sys.argv) > 1 else 610
 
 
-def tao_va_ghi_token():
-    """Mỗi lần khởi động tạo một token ngẫu nhiên mới và ghi ra file cho Tray đọc."""
-    token = secrets.token_hex(16)   # 32 ký tự ngẫu nhiên, khó đoán
+# Mỗi lần khởi động tạo một token ngẫu nhiên mới (32 ký tự, khó đoán).
+# Token chỉ được GHI RA FILE sau khi chắc cổng còn trống (xem mục 6): nếu ghi trước mà cổng
+# đang bị một Service khác giữ, file sẽ chứa token mới còn cổng vẫn là Service cũ -> Tray bị 401.
+TOKEN = secrets.token_hex(16)
+
+
+def ghi_token():
     FILE_TOKEN.parent.mkdir(parents=True, exist_ok=True)
-    FILE_TOKEN.write_text(token, encoding="utf-8")
+    FILE_TOKEN.write_text(TOKEN, encoding="utf-8")
     print(f"[Service giả] Đã ghi token vào {FILE_TOKEN}")
-    return token
 
 
-TOKEN = tao_va_ghi_token()
+def cong_con_trong():
+    """Thử chiếm cổng một chút rồi nhả ra. Chiếm được tức là chưa có Service nào chạy."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((DIA_CHI, CONG))
+            return True
+        except OSError:
+            return False
 
 
 # ============ 2. Trạng thái giả lập ============
@@ -156,6 +167,8 @@ def heartbeat(du_lieu: DuLieuHeartbeat):
 
 
 class YeuCau(BaseModel):
+    # Đặc tả v0.6 mục 4: đúng 4 trường. Gửi thêm trường lạ là lỗi 400.
+    model_config = ConfigDict(extra="forbid")
     type: Literal["more_time", "wrong_block"]
     subject: Optional[str] = None
     minutes: Optional[Literal[15, 30, 60]] = None
@@ -164,11 +177,19 @@ class YeuCau(BaseModel):
 
 @app.post("/v1/tray/requests", status_code=202, dependencies=[Depends(kiem_tra_token)])
 def nhan_yeu_cau(yc: YeuCau):
-    """Mục 4: trẻ xin thêm giờ hoặc báo chặn nhầm. Trả 202 = đã nhận, xử lý sau."""
-    if yc.type == "more_time" and yc.minutes is None:
-        raise LoiOGK(400, "VALIDATION_FAILED", "more_time cần có minutes")
-    if yc.type == "wrong_block" and not yc.subject:
-        raise LoiOGK(400, "VALIDATION_FAILED", "wrong_block cần có subject")
+    """Mục 4: trẻ xin thêm giờ hoặc báo chặn nhầm (ứng dụng hoặc trang web). Trả 202 = đã nhận, xử lý sau."""
+    if yc.type == "more_time" and (yc.minutes is None or yc.subject is not None):
+        raise LoiOGK(400, "VALIDATION_FAILED", "more_time cần minutes, không có subject")
+    if yc.type == "wrong_block":
+        s = yc.subject or ""
+        la_app = s.endswith(".exe") and len(s) > 4
+        la_web = "." in s and " " not in s and not s.endswith(".exe")
+        if yc.minutes is not None or not (la_app or la_web):
+            raise LoiOGK(400, "VALIDATION_FAILED", "wrong_block cần subject là tên miền hoặc tên .exe, không có minutes")
+    # Server giữ tối đa 3 yêu cầu đang chờ cho mỗi loại
+    dang_cho = [x for x in yeu_cau_da_nhan if x["type"] == yc.type and "decision" not in x]
+    if len(dang_cho) >= 3:
+        raise LoiOGK(409, "TOO_MANY_PENDING", "Đã có 3 yêu cầu loại này đang chờ")
 
     request_id = str(uuid.uuid4())
     yeu_cau_da_nhan.append({"request_id": request_id, **yc.model_dump()})
@@ -250,20 +271,26 @@ def test_chan_trang_web():
 
 
 @app.get("/test/tra-loi")
-def test_tra_loi(dong_y: bool = True):
+def test_tra_loi(dong_y: bool = True, het_han: bool = False):
     """Giả lập phụ huynh trả lời yêu cầu MỚI NHẤT đang chờ (Bước 5).
-    Đồng ý:     /test/tra-loi             Từ chối:  /test/tra-loi?dong_y=false"""
+    Đồng ý:     /test/tra-loi             Từ chối:  /test/tra-loi?dong_y=false
+    Hết hạn:    /test/tra-loi?het_han=true"""
     dang_cho = [yc for yc in yeu_cau_da_nhan if "decision" not in yc]
     if not dang_cho:
         return {"ok": False, "ghi_chu": "Không có yêu cầu nào đang chờ"}
     yc = dang_cho[-1]
+    if het_han:
+        yc["decision"] = "expired"
+        thong_bao_cho_gui.append({"type": "request_answered", "request_id": yc["request_id"],
+                                  "decision": "expired", "reason": None, "set_by": "parent"})
+        return {"ok": True, "da_tra_loi": yc}
     yc["decision"] = "approved" if dong_y else "denied"
     thong_bao_cho_gui.append({
         "type": "request_answered", "request_id": yc["request_id"], "decision": yc["decision"],
         "reason": "Bố mẹ đồng ý, con nhớ nghỉ mắt nhé" if dong_y else "Hôm nay con dùng đủ rồi, mai nhé",
         "set_by": "parent"})
 
-    if dong_y and yc["type"] == "more_time":     # đồng ý xin thêm giờ -> cộng giờ thật
+    if dong_y and yc["type"] == "more_time":     # đồng ý xin thêm giờ -> cộng đúng số phút trẻ xin
         cap_nhat_dong_ho()
         dem["con_lai"] += yc["minutes"] * 60
         dem["an_han"] = None                    # đang ân hạn hoặc đã khóa thì mở lại
@@ -299,5 +326,10 @@ def test_xem_yeu_cau():
 
 # ============ 6. Chạy ============
 if __name__ == "__main__":
+    if not cong_con_trong():
+        print(f"[Service giả] Cổng {CONG} đang bận: có một Service khác đang chạy. "
+              "Tắt nó trước (netstat -ano | findstr 47811 rồi taskkill /PID <số> /F). Không ghi token.")
+        sys.exit(1)
+    ghi_token()
     print(f"[Service giả] Hạn mức: {HAN_MUC_GIAY} giây. Lắng nghe tại http://{DIA_CHI}:{CONG}")
     uvicorn.run(app, host=DIA_CHI, port=CONG)

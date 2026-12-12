@@ -13,6 +13,7 @@ import ctypes
 import getpass
 import math
 import queue
+import re
 import threading
 import time
 import tkinter as tk
@@ -365,7 +366,7 @@ def xu_ly_thong_bao():
             chan_gan_nhat = ten
             hien_popup("Ứng dụng này đang bị chặn",
                        f"Ứng dụng: {ten}\nLý do: {tb.get('reason')}\nNgười đặt luật: {nguoi}",
-                       mau="red", nut_phu=("Con nghĩ bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
+                       mau="red", nut_phu=("Con nghĩ trang web/ứng dụng này bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
 
         elif loai == "blocked_domain":
             ten = tb.get("subject") or "trang web"
@@ -373,7 +374,7 @@ def xu_ly_thong_bao():
             hien_popup("Trang web này đang bị chặn",
                        f"Trang: {ten}\nLý do: {tb.get('reason')}\nNgười đặt luật: {nguoi}\n\n"
                        "Đây không phải lỗi mạng.",
-                       mau="red", nut_phu=("Con nghĩ bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
+                       mau="red", nut_phu=("Con nghĩ trang web/ứng dụng này bị chặn nhầm", lambda ten=ten: bao_chan_nham(ten)))
 
         elif loai == "locked":
             hien_popup("Máy đã khóa",
@@ -382,7 +383,10 @@ def xu_ly_thong_bao():
 
         elif loai == "request_answered":            # Bước 5: bố mẹ trả lời yêu cầu (NT3)
             dong_y = tb.get("decision") == "approved"
-            ket_qua = "Bố mẹ đồng ý" if dong_y else "Bố mẹ chưa đồng ý"
+            if tb.get("decision") == "expired":       # bố mẹ chưa kịp trả lời, yêu cầu hết hạn
+                ket_qua = "Đã hết hạn, bố mẹ chưa kịp trả lời"
+            else:
+                ket_qua = "Bố mẹ đồng ý" if dong_y else "Bố mẹ chưa đồng ý"
             mo_ta = "Yêu cầu của con"
             for yc in yeu_cau_cua_con:               # tìm đúng yêu cầu theo request_id
                 if yc["request_id"] == tb.get("request_id"):
@@ -418,15 +422,34 @@ def ve_lai_danh_sach_yeu_cau():
     nhan_yeu_cau.config(text="\n".join(dong))
 
 
+def chuan_hoa_ten_bi_chan(chuoi):
+    """Chuẩn hóa tên trẻ gõ vào form báo chặn nhầm. Không hợp lệ thì trả None.
+    - Ứng dụng: 'C:\\Games\\Roblox.EXE' -> 'roblox.exe' (chỉ giữ tên file, chữ thường; NT2: không gửi đường dẫn)
+    - Trang web: 'https://WWW.Wikipedia.org/wiki/abc' -> 'www.wikipedia.org'"""
+    ten = chuoi.strip().strip('"').lower()
+    if ten.endswith(".exe"):
+        ten = re.split(r"[\\/]", ten)[-1]          # bỏ đường dẫn thư mục nếu có
+        if len(ten) <= 4 or len(ten) > 255:       # ".exe" trơn hoặc quá dài
+            return None
+        return ten
+    ten = re.sub(r"^[a-z]+://", "", ten)
+    ten = re.split(r"[/?#:]", ten)[0].rstrip(".")
+    if "." not in ten or " " in ten or len(ten) > 253:
+        return None
+    return ten
+
+
 def mo_form_yeu_cau(loai, ten_bi_chan=None):
-    """Mở cửa sổ để trẻ điền yêu cầu. loai = "more_time" hoặc "wrong_block"."""
+    """Mở cửa sổ để trẻ gửi yêu cầu. loai = "more_time" hoặc "wrong_block".
+    Đặc tả v0.6 mục 4: xin thêm 15 / 30 / 60 phút, lời nhắn tối đa 200 ký tự (2 mục này chờ server thêm),
+    báo chặn nhầm cho cả ứng dụng (.exe) và trang web (phần ứng dụng chờ server thêm)."""
     form = tk.Toplevel(root)
     form.title("Gửi yêu cầu cho bố mẹ")
     form.attributes("-topmost", True)
     form.resizable(False, False)
 
-    so_phut = None   # chỉ dùng với more_time
     o_ten = None     # chỉ dùng với wrong_block
+    so_phut = None   # chỉ dùng với more_time
 
     if loai == "more_time":
         tk.Label(form, text="Con muốn xin thêm bao nhiêu phút?",
@@ -442,10 +465,12 @@ def mo_form_yeu_cau(loai, ten_bi_chan=None):
         o_ten = tk.Entry(form, width=40)
         o_ten.insert(0, ten_bi_chan or chan_gan_nhat or "")
         o_ten.pack(padx=20)
+        tk.Label(form, text="Ví dụ: vi.wikipedia.org hoặc scratch.exe", fg="gray").pack(padx=20)
 
     tk.Label(form, text="Lời nhắn cho bố mẹ (không bắt buộc, tối đa 200 ký tự):").pack(padx=20, pady=(10, 0))
     o_loi_nhan = tk.Entry(form, width=40)
     o_loi_nhan.pack(padx=20)
+
     nhan_loi = tk.Label(form, text="", fg="red")
     nhan_loi.pack()
 
@@ -459,9 +484,10 @@ def mo_form_yeu_cau(loai, ten_bi_chan=None):
                        "minutes": so_phut.get(), "note": loi_nhan or None}
             mo_ta = f"Xin thêm {so_phut.get()} phút"
         else:
-            ten = o_ten.get().strip()
-            if not ten:
-                nhan_loi.config(text="Con ghi tên trang web hoặc ứng dụng nhé.")
+            ten = chuan_hoa_ten_bi_chan(o_ten.get())
+            if ten is None:
+                nhan_loi.config(text="Con ghi tên trang web (vi.wikipedia.org)\n"
+                                     "hoặc tên ứng dụng (scratch.exe) nhé.")
                 return
             du_lieu = {"type": "wrong_block", "subject": ten, "minutes": None, "note": loi_nhan or None}
             mo_ta = f"Báo chặn nhầm {ten}"
@@ -489,7 +515,7 @@ def tam_khoa_nut_yeu_cau(so_giay=10):
 
 def gui_yeu_cau(du_lieu, mo_ta):
     """Chạy ở LUỒNG PHỤ: POST /v1/tray/requests (đặc tả mục 4)."""
-    ket_qua = None
+    ket_qua, ma_loi = None, None
     try:
         r = httpx.post(DIA_CHI_SERVICE + "/v1/tray/requests",
                        headers={"X-OGK-Token": doc_token() or ""},
@@ -498,13 +524,22 @@ def gui_yeu_cau(du_lieu, mo_ta):
             ket_qua = r.json()
         else:
             print("Service từ chối yêu cầu:", r.status_code, r.text)
+            try:
+                ma_loi = r.json()["error"]["code"]
+            except (ValueError, KeyError, TypeError):
+                pass
     except (httpx.HTTPError, ValueError) as loi:
         print("Không gửi được yêu cầu:", loi)
-    viec_cho_cua_so.put(lambda: nhan_ket_qua_gui(ket_qua, mo_ta))
+    viec_cho_cua_so.put(lambda: nhan_ket_qua_gui(ket_qua, mo_ta, ma_loi))
 
 
-def nhan_ket_qua_gui(ket_qua, mo_ta):
+def nhan_ket_qua_gui(ket_qua, mo_ta, ma_loi=None):
     """Chạy ở LUỒNG CHÍNH: báo cho trẻ biết đã gửi được hay chưa."""
+    if ma_loi == "TOO_MANY_PENDING":                # server giữ tối đa 3 yêu cầu đang chờ mỗi loại
+        hien_popup("Con đã gửi nhiều yêu cầu rồi",
+                   "Con đang có 3 yêu cầu loại này chờ bố mẹ trả lời. Con đợi bố mẹ trả lời nhé.",
+                   mau="darkorange", tu_dong_dong_giay=10)
+        return
     if ket_qua is None:
         hien_popup("Chưa gửi được", "Con thử lại sau một chút nhé.", mau="red", tu_dong_dong_giay=10)
         return

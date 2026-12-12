@@ -31,7 +31,7 @@ Tray **không bao giờ gọi server**. Chỉ Service giữ token thiết bị v
 |---|---|
 | `tray_app.py` | Toàn bộ Tray UI |
 | `fake_service.py` | **Service giả** chạy đúng `IPC_CONTRACT.md`, dùng để test Tray khi chưa có Service thật. Có thêm các đường dẫn `/test/...` chỉ để test |
-| `IPC_CONTRACT.md` | Đặc tả giao tiếp Tray ↔ Service (hiện là v0.5) |
+| `IPC_CONTRACT.md` | Đặc tả giao tiếp Tray ↔ Service (hiện là v0.6) |
 | `requirements.txt` | Thư viện Tray cần: `pystray`, `pillow`, `httpx` |
 | `requirements-test.txt` | Thư viện chỉ để chạy Service giả: `fastapi`, `uvicorn` |
 | `requirements-build.txt` | Thư viện chỉ để đóng gói `.exe`: `pyinstaller` |
@@ -71,8 +71,9 @@ Trang thử API tự sinh của Service giả: `http://127.0.0.1:47811/docs`
 |---|---|
 | `/test/chan-ung-dung` | Tạo thông báo chặn ứng dụng `game.exe` |
 | `/test/chan-trang-web` | Tạo thông báo chặn trang `example-game.com` |
-| `/test/tra-loi` | Giả lập bố mẹ **đồng ý** yêu cầu mới nhất (xin thêm giờ thì được cộng giờ thật) |
+| `/test/tra-loi` | Giả lập bố mẹ **đồng ý** yêu cầu mới nhất (xin thêm giờ thì được cộng đúng số phút đã xin) |
 | `/test/tra-loi?dong_y=false` | Giả lập bố mẹ **từ chối** |
+| `/test/tra-loi?het_han=true` | Giả lập yêu cầu **hết hạn** (bố mẹ chưa kịp trả lời) |
 | `/test/yeu-cau` | Xem các yêu cầu Service đã nhận |
 | `/test/chua-ghep` | Đưa máy về trạng thái chưa ghép đôi; nhập mã nhận 501 (giống Service thật hiện tại) |
 | `/test/chua-ghep?ghep_duoc=true` | Giả lập server đã có ghép đôi; mã đúng là `7K3M-9QXR` |
@@ -94,7 +95,7 @@ Các đường dẫn `/test/...` **không kiểm tra token**. Không được ch
 Tray **không cần sửa code**. Service thật chỉ cần làm đúng `IPC_CONTRACT.md`:
 
 1. Mở HTTP server tại đúng `127.0.0.1:47811` (không dùng `0.0.0.0`).
-2. Mỗi lần khởi động, tạo token ngẫu nhiên và ghi vào `C:\ProgramData\OGK\Tray\ipc_token.txt`. Tài khoản thường phải **đọc** được file này.
+2. Mỗi lần khởi động, tạo token ngẫu nhiên và ghi vào `C:\ProgramData\OGK\Tray\ipc_token.txt`. Tài khoản thường phải **đọc** được file này. **Chỉ ghi file sau khi chắc mở được cổng**: cổng đang bị Service cũ giữ mà vẫn ghi token mới thì Tray sẽ bị 401 (`fake_service.py` có hàm `cong_con_trong` làm mẫu).
 3. Kiểm tra header `X-OGK-Token` ở mọi đường dẫn `/v1/tray/...`.
 4. Trả đúng tên trường và mã lỗi như đặc tả. Lỗi có dạng `{"error": {"code": "...", "message": "..."}}`.
 
@@ -106,7 +107,7 @@ Danh sách 9 việc phía Service nằm ở **mục 7** của đặc tả. Cách
 |---|---|
 | NT1 — icon luôn hiện, thông báo khi khởi động | `khi_khoi_dong`, mục 4 |
 | NT2 — cho trẻ biết phần mềm thu thập gì, giữ 90 ngày | `hien_thu_thap_gi` (mục 3d) |
-| NT3 — "Xin thêm giờ", "Con nghĩ bị chặn nhầm", có phản hồi | mục 3c; `request_answered` trong `xu_ly_thong_bao` |
+| NT3 — "Xin thêm giờ" (15/30/60 phút, kèm lời nhắn), "Con nghĩ trang web/ứng dụng này bị chặn nhầm" (popup chặn ứng dụng và chặn trang web), có phản hồi | mục 3c; `request_answered` trong `xu_ly_thong_bao` |
 | NT4 — giải thích lý do chặn và ai đặt luật | `xu_ly_thong_bao` (`blocked_app`, `blocked_domain`), bảng `NGUOI_DAT_LUAT` |
 | NT5 — trẻ xem số liệu và nhật ký thay đổi luật | `hien_hom_nay`, `hien_nhat_ky_luat` (mục 3d) |
 | NT6 — khóa máy không chặn đường cầu cứu | `khoa_may_neu_can` dùng màn hình khóa chuẩn; `DONG_KHAN_CAP` |
@@ -144,6 +145,7 @@ Các mục trong file:
 | 5 | Khởi động các luồng |
 
 ## Lưu ý cho người sửa code
+
 - **Đọc `IPC_CONTRACT.md` trước.** Không đổi tên trường, đường dẫn hay mã lỗi nếu chưa cập nhật đặc tả và báo người làm Service.
 - **Tray không tự quyết định.** Không tự trừ giờ để khóa, không tự cộng giờ. Mọi quyết định do Service gửi qua heartbeat. `moi_giay` chỉ đếm lùi cho đồng hồ chạy mượt giữa hai lần heartbeat.
 - **Không đụng vào cửa sổ từ luồng phụ.** Muốn làm gì với giao diện từ luồng phụ thì `viec_cho_cua_so.put(ham)`.
@@ -194,6 +196,53 @@ reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Run" /v OGKTray /t REG_S
 Tray tự chạy ở cả tài khoản của phụ huynh; khi đó Service trả `applies_to_this_user = false` và Tray hiện "Không áp dụng cho tài khoản này" (đặc tả mục 8.2).
 
 **4. Thử trên tài khoản Windows không phải Administrator** (đề bắt buộc tài khoản trẻ không có quyền quản trị): Tray phải đọc được `ipc_token.txt` và hiện icon bình thường.
+
+## Bàn giao cho Sang (integrate)
+
+Tray đã xong phía mình. Phần dưới là những gì **server cần có thêm** để móc nối khớp với Tray, và cách kiểm tra khi ráp.
+
+### Cần Sang làm thêm trên server
+
+| # | Việc | Vì sao | Tray và Service khi chưa có |
+|---|---|---|---|
+| 1 | Thêm trường `minutes` (15 / 30 / 60) cho yêu cầu `ADDITIONAL_TIME` trong `POST /child-view/requests` và `ChildRequest`. Phụ huynh đồng ý thì lệnh `GRANT_EXTRA_TIME` cộng **đúng số phút trẻ xin** (hiện cố định 15) | NT3: trẻ chọn được mình cần thêm bao lâu (đặc tả v0.6, mục 4) | Service gửi như 15 phút; trẻ xin 30 hay 60 thì phụ huynh vẫn chỉ thấy và chỉ duyệt được 15 |
+| 2 | Thêm trường `note` (không bắt buộc, tối đa 200 ký tự) vào `ChildRequestCreate` và `ChildRequest` | NT3 "trẻ có tiếng nói": phụ huynh biết con xin để làm gì thì quyết định công bằng hơn | Service bỏ lời nhắn khi gửi lên; phụ huynh không đọc được |
+| 3 | Thêm loại yêu cầu `BLOCKED_APP` kèm trường tên ứng dụng (đề xuất `executable`, ví dụ `"roblox.exe"`) vào `POST /child-view/requests` và `ChildRequest`. Phụ huynh đồng ý thì cho phép ứng dụng đó, giống `BLOCKED_SITE` với tên miền | NT3: trẻ báo chặn nhầm được cả ứng dụng lẫn trang web | Service giữ yêu cầu lại, chưa gửi được; trẻ thấy "Đang chờ bố mẹ". Báo chặn nhầm trang web vẫn chạy bình thường |
+| 4 | Cài các route `/child-view/reports/**` (screen-time, top-applications, top-domains, blocked-counts) | NT5: số liệu trẻ xem phải **cùng nguồn** với báo cáo phụ huynh xem | Service tạm tính từ dữ liệu cục bộ theo cùng cách đo (đặc tả 9.2) |
+| 5 | (Không bắt buộc) Lịch sử thay đổi tài khoản và hồ sơ trẻ (US7) | Nhật ký cho trẻ đầy đủ hơn | Chỉ hiện thay đổi chính sách từ `GET /child-view/policy-history` |
+
+Sang chốt tên trường của việc 1, 2, 3 thì báo Vy để sửa Dashboard (trang duyệt yêu cầu hiện số phút, lời nhắn và yêu cầu chặn nhầm ứng dụng) và cập nhật bảng đổi trong đặc tả mục 4. Vinh sửa Service theo bảng đổi đó.
+
+### Những gì Tray cần từ server (đã có, chỉ cần kiểm tra)
+
+Tray **không gọi server**. Mọi thứ đi qua Service của Vinh:
+
+| Chức năng trên Tray | Route server Service dùng |
+|---|---|
+| Ghép đôi bằng mã | `POST /device/enrollments` |
+| Gửi yêu cầu của trẻ | `POST /child-view/requests` |
+| Nhận câu trả lời của phụ huynh | `GET /child-view/requests` |
+| Cộng 15 phút khi được đồng ý, lệnh khẩn | Nhận qua `POST /device/heartbeats`, báo lại bằng `/device/commands/{id}/acknowledgements` và `/results` |
+| Token để đọc các route `/child-view/**` | `POST /device/child-view-tokens` (token 15 phút, Service giữ, **không đưa cho Tray**) |
+| Nhật ký thay đổi luật | `GET /child-view/policy-history` |
+| Luật áp dụng, hạn mức | `GET /device/policy` |
+
+Server: `https://api.openguardkids.com/api/v1`.
+
+### Kiểm tra đầu cuối khi ráp
+
+Chuẩn bị: Service thật đã chạy, `OGKTray.exe` (hoặc `python tray_app.py`), Dashboard đăng nhập bằng tài khoản phụ huynh có hồ sơ trẻ.
+
+1. Bật Tray: icon OG hiện, có thông báo khởi động, đồng hồ hiện đúng thời gian còn lại (NT1).
+2. Ghép đôi: tạo mã trên Dashboard, nhập vào Tray, Dashboard thấy máy mới.
+3. Chặn ứng dụng và trang web: popup có lý do và người đặt luật (NT4).
+4. Xin thêm 30 phút kèm lời nhắn: Dashboard thấy đúng số phút và lời nhắn, bấm Đồng ý, Tray báo "Bố mẹ đồng ý" và đồng hồ cộng đúng 30 phút (NT3, cần việc 1 và 2).
+5. Báo chặn nhầm trang web và ứng dụng (nút trên cả hai popup): Dashboard thấy, trả lời, Tray nhận phản hồi. Phần ứng dụng cần việc 3.
+6. Lệnh khẩn từ Dashboard (khóa, mở khóa, cộng 15 phút): máy làm trong vòng 5 giây.
+7. "Hôm nay con đã dùng gì" và "Bố mẹ đã thay đổi gì": số liệu khớp với báo cáo trên Dashboard (NT5).
+8. Hết giờ: cảnh báo 10/5/1 phút, ân hạn 60 giây, rồi khóa máy (F1).
+9. Tắt Tray bằng Task Manager: Service tạm dừng và phụ huynh thấy sự kiện (đặc tả 8.1).
+10. Chạy trên tài khoản Windows **không phải Administrator**.
 
 ## Việc còn lại
 
