@@ -34,6 +34,7 @@ Tray **không bao giờ gọi server**. Chỉ Service giữ token thiết bị v
 | `IPC_CONTRACT.md` | Đặc tả giao tiếp Tray ↔ Service (hiện là v0.5) |
 | `requirements.txt` | Thư viện Tray cần: `pystray`, `pillow`, `httpx` |
 | `requirements-test.txt` | Thư viện chỉ để chạy Service giả: `fastapi`, `uvicorn` |
+| `requirements-build.txt` | Thư viện chỉ để đóng gói `.exe`: `pyinstaller` |
 
 ## Cài đặt (Windows 10/11, Python 3.11+)
 
@@ -142,8 +143,7 @@ Các mục trong file:
 | 4 | Menu khay |
 | 5 | Khởi động các luồng |
 
-## Lưu ý cho người sửa code (kể cả khi nhờ AI)
-
+## Lưu ý cho người sửa code
 - **Đọc `IPC_CONTRACT.md` trước.** Không đổi tên trường, đường dẫn hay mã lỗi nếu chưa cập nhật đặc tả và báo người làm Service.
 - **Tray không tự quyết định.** Không tự trừ giờ để khóa, không tự cộng giờ. Mọi quyết định do Service gửi qua heartbeat. `moi_giay` chỉ đếm lùi cho đồng hồ chạy mượt giữa hai lần heartbeat.
 - **Không đụng vào cửa sổ từ luồng phụ.** Muốn làm gì với giao diện từ luồng phụ thì `viec_cho_cua_so.put(ham)`.
@@ -159,7 +159,43 @@ Các mục trong file:
 - Màn hình của trẻ chỉ hiện số liệu **hôm nay** (đề F3 gọi màn hình này là "Hôm nay em đã dùng gì"). Biểu đồ theo tuần xem trên Dashboard phụ huynh.
 - Trẻ tắt được Tray bằng Task Manager. Đây là chủ ý theo đề (không có chế độ ẩn); Service ghi nhận và báo phụ huynh (đặc tả mục 8.1).
 
+## Đóng gói `OGKTray.exe` (bàn giao)
+
+**1. Đặt 2 công tắc cho bản nộp** ở đầu `tray_app.py`:
+
+```python
+CHE_DO_TEST = False     # ẩn các mục "Thử: …" và nút "Thoát"
+KHOA_MAY_THAT = True    # hết giờ thì khóa máy thật
+```
+
+Bản dùng để ráp thử và kiểm tra thì có thể giữ `True` / `False` cho dễ thoát, nhưng **bản quay video và bản nộp phải là `False` / `True`**.
+
+**2. Đóng gói** (trong `.venv`, tại thư mục `ogk-tray`):
+
+```
+pip install -r requirements-build.txt
+pyinstaller --noconsole --onefile --name OGKTray --hidden-import pystray._win32 tray_app.py
+```
+
+- `--noconsole`: không hiện cửa sổ đen khi chạy.
+- `--onefile`: gói thành một file duy nhất `dist\OGKTray.exe`.
+- `--hidden-import pystray._win32`: PyInstaller hay bỏ sót phần chạy trên Windows của pystray; thiếu thì `.exe` mở lên không có icon.
+- `fake_service.py` **không** nằm trong `.exe` (chỉ dùng để test).
+- Thư mục `build\`, `dist\` và file `OGKTray.spec` đã được `.gitignore` chặn, không đẩy lên GitHub.
+
+Kiểm tra: chạy `fake_service.py`, rồi bấm đúp `dist\OGKTray.exe` → icon OG hiện ở khay, không có cửa sổ đen. Windows Defender có thể cảnh báo lần đầu vì file chưa ký số; chọn "Run anyway" khi thử.
+
+**3. Tự chạy khi trẻ đăng nhập** (việc của **bộ cài**, chạy bằng quyền quản trị): chép `OGKTray.exe` vào thư mục chương trình rồi thêm khóa `HKLM` (áp cho mọi tài khoản, tài khoản trẻ không xóa được vì không có quyền quản trị):
+
+```
+reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Run" /v OGKTray /t REG_SZ /d "C:\Program Files\OGK\OGKTray.exe" /f
+```
+
+Tray tự chạy ở cả tài khoản của phụ huynh; khi đó Service trả `applies_to_this_user = false` và Tray hiện "Không áp dụng cho tài khoản này" (đặc tả mục 8.2).
+
+**4. Thử trên tài khoản Windows không phải Administrator** (đề bắt buộc tài khoản trẻ không có quyền quản trị): Tray phải đọc được `ipc_token.txt` và hiện icon bình thường.
+
 ## Việc còn lại
 
-- Ráp với Service thật (chờ 9 việc ở mục 7 của đặc tả).
-- Đóng gói `OGKTray.exe` bằng PyInstaller (`--noconsole`), tự chạy khi trẻ đăng nhập (khóa `HKLM\...\Run`), thử trên tài khoản không phải quản trị.
+- Ráp với Service thật (chờ các việc ở mục 7 của đặc tả; người integrate: Sang).
+- Bộ cài: chép `OGKTray.exe`, thêm khóa `HKLM\...\Run` (xem mục Đóng gói, bước 3).
