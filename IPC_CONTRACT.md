@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Phiên bản | v0.7 (v0.6 + Tray gọi heartbeat 1 giây một lần; heartbeat có thêm `idle_sec`; lý do khóa `parent_lock`, `device_revoked`). v0.6 (v0.5 + mục 4: giữ 15/30/60 phút, lời nhắn, báo chặn nhầm cả ứng dụng và trang web, kèm bảng đề nghị server thêm cho đồng bộ; lỗi `TOO_MANY_PENDING`, kết quả `expired`; Service chỉ ghi token sau khi mở được cổng) |
+| Phiên bản | v0.7 (v0.6 + Tray gọi heartbeat 1 giây một lần; heartbeat có thêm `idle_sec`; lý do khóa `parent_lock`, `device_revoked`; xin thêm giờ chỉ còn 15 phút mỗi lần). v0.6 (v0.5 + mục 4: giữ 15/30/60 phút, lời nhắn, báo chặn nhầm cả ứng dụng và trang web, kèm bảng đề nghị server thêm cho đồng bộ; lỗi `TOO_MANY_PENDING`, kết quả `expired`; Service chỉ ghi token sau khi mở được cổng) |
 | Tray UI | Nguyễn Ngọc Phương Vy (ogk-tray) |
 | Service | Vinh (ogk-agent-service) |
 
@@ -105,7 +105,7 @@ Thay đổi ở v0.6 so với v0.5:
 **Tray gửi**
 
 ```json
-{ "type": "more_time", "subject": null, "minutes": 30, "note": "Con cần làm nốt bài tập nhóm" }
+{ "type": "more_time", "subject": null, "minutes": 15, "note": "Con cần làm nốt bài tập nhóm" }
 { "type": "wrong_block", "subject": "vi.wikipedia.org", "minutes": null, "note": "Trang này để tra bài" }
 { "type": "wrong_block", "subject": "scratch.exe", "minutes": null, "note": "Con dùng để làm bài Tin học" }
 ```
@@ -114,7 +114,7 @@ Thay đổi ở v0.6 so với v0.5:
 |---|---|
 | `type` | `more_time` (xin thêm giờ) hoặc `wrong_block` (báo chặn nhầm một ứng dụng hoặc trang web) |
 | `subject` | `wrong_block`: **tên file `.exe`** (chỉ tên file, viết thường, ví dụ `scratch.exe`; không gửi đường dẫn thư mục, NT2) hoặc **tên miền** (viết thường, không có `http://`, đường dẫn hay cổng). Kết thúc bằng `.exe` là ứng dụng, còn lại là trang web. Tray tự chuẩn hóa. `more_time`: `null` |
-| `minutes` | `more_time`: 15, 30 hoặc 60. `wrong_block`: `null` |
+| `minutes` | `more_time`: Tray luôn gửi 15 (từ v0.7, khớp server: mỗi lần duyệt cộng 15 phút). Service vẫn nhận 15, 30, 60 để sau này mở rộng. `wrong_block`: `null` |
 | `note` | Lời nhắn của trẻ, không bắt buộc (`null`), tối đa 200 ký tự |
 
 Không có trường nào khác. Sai dạng hoặc thừa trường thì Service trả 400 `VALIDATION_FAILED`.

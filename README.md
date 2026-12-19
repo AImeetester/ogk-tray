@@ -107,7 +107,7 @@ Danh sách 9 việc phía Service nằm ở **mục 7** của đặc tả. Cách
 |---|---|
 | NT1 — icon luôn hiện, thông báo khi khởi động | `khi_khoi_dong`, mục 4 |
 | NT2 — cho trẻ biết phần mềm thu thập gì, giữ 90 ngày | `hien_thu_thap_gi` (mục 3d) |
-| NT3 — "Xin thêm giờ" (15/30/60 phút, kèm lời nhắn), "Con nghĩ trang web/ứng dụng này bị chặn nhầm" (popup chặn ứng dụng và chặn trang web), có phản hồi | mục 3c; `request_answered` trong `xu_ly_thong_bao` |
+| NT3 — "Xin thêm giờ" (15 phút mỗi lần, kèm lời nhắn), "Con nghĩ trang web/ứng dụng này bị chặn nhầm" (popup chặn ứng dụng và chặn trang web), có phản hồi | mục 3c; `request_answered` trong `xu_ly_thong_bao` |
 | NT4 — giải thích lý do chặn và ai đặt luật | `xu_ly_thong_bao` (`blocked_app`, `blocked_domain`), bảng `NGUOI_DAT_LUAT` |
 | NT5 — trẻ xem số liệu và nhật ký thay đổi luật | `hien_hom_nay`, `hien_nhat_ky_luat` (mục 3d) |
 | NT6 — khóa máy không chặn đường cầu cứu | `khoa_may_neu_can` dùng màn hình khóa chuẩn; `DONG_KHAN_CAP` |

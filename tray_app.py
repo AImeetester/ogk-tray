@@ -36,6 +36,7 @@ KHOA_MAY_THAT = False
 # Kết nối tới Service (đặc tả mục 1)
 DIA_CHI_SERVICE = "http://127.0.0.1:47811"
 FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
+SO_PHUT_XIN_THEM = 15   # mỗi lần xin thêm giờ được 15 phút (server luôn cộng 15 phút khi bố mẹ đồng ý)
 CHU_KY_HEARTBEAT = 1   # giây (lệnh khẩn "Khóa ngay" của phụ huynh phải tới trẻ trong < 5 giây)
 
 # ======== 1. Trạng thái ========
@@ -466,7 +467,8 @@ def chuan_hoa_ten_bi_chan(chuoi):
 
 def mo_form_yeu_cau(loai, ten_bi_chan=None):
     """Mở cửa sổ để trẻ gửi yêu cầu. loai = "more_time" hoặc "wrong_block".
-    Đặc tả v0.6 mục 4: xin thêm 15 / 30 / 60 phút, lời nhắn tối đa 200 ký tự (2 mục này chờ server thêm),
+    Xin thêm giờ: mỗi lần 15 phút, khớp server (lệnh GRANT_EXTRA_TIME luôn cộng 15 phút). Đề NT3 chỉ yêu cầu
+    nút "Xin thêm giờ", không yêu cầu chọn số phút. Lời nhắn tối đa 200 ký tự (chờ server thêm),
     báo chặn nhầm cho cả ứng dụng (.exe) và trang web (phần ứng dụng chờ server thêm)."""
     form = tk.Toplevel(root)
     form.title("Gửi yêu cầu cho bố mẹ")
@@ -477,13 +479,10 @@ def mo_form_yeu_cau(loai, ten_bi_chan=None):
     so_phut = None   # chỉ dùng với more_time
 
     if loai == "more_time":
-        tk.Label(form, text="Con muốn xin thêm bao nhiêu phút?",
+        so_phut = SO_PHUT_XIN_THEM
+        tk.Label(form, text=f"Con xin bố mẹ thêm {so_phut} phút nhé?",
                  font=("Segoe UI", 11, "bold")).pack(padx=20, pady=(15, 5))
-        so_phut = tk.IntVar(value=15)
-        khung_phut = tk.Frame(form)
-        khung_phut.pack()
-        for p in (15, 30, 60):                       # đặc tả mục 4: chỉ 15, 30 hoặc 60
-            tk.Radiobutton(khung_phut, text=f"{p} phút", variable=so_phut, value=p).pack(side="left", padx=5)
+        tk.Label(form, text="Cần thêm nữa thì con xin tiếp sau.", fg="gray").pack(padx=20)
     else:
         tk.Label(form, text="Trang web hoặc ứng dụng nào bị chặn nhầm?",
                  font=("Segoe UI", 11, "bold")).pack(padx=20, pady=(15, 5))
@@ -506,8 +505,8 @@ def mo_form_yeu_cau(loai, ten_bi_chan=None):
             return
         if loai == "more_time":
             du_lieu = {"type": "more_time", "subject": None,
-                       "minutes": so_phut.get(), "note": loi_nhan or None}
-            mo_ta = f"Xin thêm {so_phut.get()} phút"
+                       "minutes": so_phut, "note": loi_nhan or None}
+            mo_ta = f"Xin thêm {so_phut} phút"
         else:
             ten = chuan_hoa_ten_bi_chan(o_ten.get())
             if ten is None:
