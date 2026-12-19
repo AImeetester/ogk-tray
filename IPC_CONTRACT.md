@@ -1,8 +1,8 @@
-# Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.6
+# Đặc tả giao tiếp Tray UI và Service (OGK-Agent) v0.7
 
 | | |
 |---|---|
-| Phiên bản | v0.6 (v0.5 + mục 4: giữ 15/30/60 phút, lời nhắn, báo chặn nhầm cả ứng dụng và trang web, kèm bảng đề nghị server thêm cho đồng bộ; lỗi `TOO_MANY_PENDING`, kết quả `expired`; Service chỉ ghi token sau khi mở được cổng) |
+| Phiên bản | v0.7 (v0.6 + Tray gọi heartbeat 1 giây một lần; heartbeat có thêm `idle_sec`; lý do khóa `parent_lock`, `device_revoked`). v0.6 (v0.5 + mục 4: giữ 15/30/60 phút, lời nhắn, báo chặn nhầm cả ứng dụng và trang web, kèm bảng đề nghị server thêm cho đồng bộ; lỗi `TOO_MANY_PENDING`, kết quả `expired`; Service chỉ ghi token sau khi mở được cổng) |
 | Tray UI | Nguyễn Ngọc Phương Vy (ogk-tray) |
 | Service | Vinh (ogk-agent-service) |
 
@@ -22,7 +22,7 @@ Tất cả đường gọi đều là `POST`, bắt đầu bằng `/v1/tray/`.
 
 ## 2. Heartbeat: `POST /v1/tray/heartbeat`
 
-Tray gọi 5 giây một lần. Một lần gọi làm hai việc: báo cho Service biết Tray còn sống, và nhận về trạng thái mới nhất. Service hiện chờ tối đa 15 giây, nên Tray lỡ 1–2 lần vẫn an toàn.
+Tray gọi 1 giây một lần (v0.7; trước là 5 giây, đổi để lệnh khẩn "Khóa ngay" tới trẻ dưới 5 giây). Một lần gọi làm hai việc: báo cho Service biết Tray còn sống, và nhận về trạng thái mới nhất. Service hiện chờ tối đa 15 giây, nên Tray lỡ 1–2 lần vẫn an toàn.
 
 **Tray gửi**
 
@@ -31,6 +31,12 @@ Tray gọi 5 giây một lần. Một lần gọi làm hai việc: báo cho Serv
 ```
 
 `windows_user` là tên tài khoản Windows đang chạy Tray, để Service biết ai đang dùng máy.
+
+Từ v0.7 Tray gửi thêm `idle_sec`: số giây kể từ lần cuối trẻ bấm phím hoặc di chuột (Tray đọc bằng `GetLastInputInfo`). Service chạy ở Session 0 nên không tự đọc được con số này; quá 300 giây thì Service không đếm giờ (F1). Chỉ là một con số, không có nội dung phím (NT2). Thiếu trường này thì Service coi như trẻ đang dùng máy.
+
+```json
+{ "windows_user": "BeAn", "idle_sec": 12.5 }
+```
 
 **Service trả 200**
 
@@ -52,7 +58,7 @@ Tray gọi 5 giây một lần. Một lần gọi làm hai việc: báo cho Serv
 | `applies_to_this_user` | Luật có áp cho tài khoản này không. Cách tính: mục 8.2 | `false`: icon xám, ghi "Không áp dụng cho tài khoản này" |
 | `remaining_sec` | Số giây còn lại trong ngày (`null` nếu không áp dụng) | Hiện giờ còn lại ở tooltip |
 | `should_lock` | Service đang/sắp khóa máy | Hiện lý do khóa và khóa màn hình (mục 10) |
-| `lock_reason` | Lý do khóa, dùng đúng tên trong code: `daily_quota_exhausted`, `outside_allowed_schedule`, `grace_period_60s` | Đổi sang câu tiếng Việt cho trẻ đọc |
+| `lock_reason` | Lý do khóa, dùng đúng tên trong code: `daily_quota_exhausted`, `outside_allowed_schedule`, `grace_period_60s`, `parent_lock` (lệnh khẩn "Khóa ngay"), `device_revoked` (chỉ trong notice `locked`) | Đổi sang câu tiếng Việt cho trẻ đọc |
 | `grace_remaining_sec` | Số giây ân hạn còn lại trước khi khóa, khi đang trong 60 giây ân hạn (F1). Các lúc khác là `null` | Hiện đồng hồ đếm ngược "Lưu bài ngay, còn 45 giây" |
 | `notices` | Các thông báo mới cho trẻ (mục 3) | Hiện thông báo hoặc cửa sổ giải thích |
 
@@ -60,7 +66,7 @@ Mỗi heartbeat hợp lệ, Service gọi `runner.mark_tray_alive()` (hàm đã 
 
 ## 3. Thông báo cho trẻ (`notices`)
 
-Khi có việc trẻ cần biết, Service cất một thông báo vào danh sách. Heartbeat kế tiếp trả về cho Tray một lần, rồi Service xóa khỏi danh sách. Trẻ thấy trong tối đa 5 giây. Đây là cách đáp ứng NT4: không chặn im lặng.
+Khi có việc trẻ cần biết, Service cất một thông báo vào danh sách. Heartbeat kế tiếp trả về cho Tray một lần, rồi Service xóa khỏi danh sách. Trẻ thấy trong khoảng 1 giây. Đây là cách đáp ứng NT4: không chặn im lặng.
 
 ```json
 {
@@ -293,7 +299,7 @@ Quy tắc chung:
 
 | Việc | Ai làm | Cách làm |
 |---|---|---|
-| Khóa màn hình | **Tray** | Mỗi heartbeat có `should_lock: true` thì Tray gọi `LockWorkStation()` (màn hình khóa chuẩn của Windows). Trẻ mở khóa mà Service vẫn trả `true` thì heartbeat kế tiếp (tối đa 5 giây) khóa lại. Mất kết nối với Service thì Tray không khóa |
+| Khóa màn hình | **Tray** | Mỗi heartbeat có `should_lock: true` thì Tray gọi `LockWorkStation()` (màn hình khóa chuẩn của Windows). Trẻ mở khóa mà Service vẫn trả `true` thì heartbeat kế tiếp (khoảng 1 giây) khóa lại. Mất kết nối với Service thì Tray không khóa |
 | Biết máy đang khóa để không đếm giờ (F1) | **Service** | Nhận sự kiện `SERVICE_CONTROL_SESSIONCHANGE` của Windows (`WTS_SESSION_LOCK = 7`, `WTS_SESSION_UNLOCK = 8`) qua pywin32, truyền vào `run_once(is_screen_locked=...)` |
 
 **Vì sao Service không tự khóa:** Windows Service chạy ở Session 0, tách khỏi màn hình của người dùng, nên `LockWorkStation()` gọi từ Service không khóa được màn hình của trẻ. Tray chạy trong phiên của trẻ nên làm được.

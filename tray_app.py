@@ -6,7 +6,7 @@
 # Cấu trúc 3 luồng:
 #   - Luồng chính     : tkinter (cửa sổ) chạy root.mainloop()
 #   - Luồng icon      : pystray (icon khay) chạy icon.run()
-#   - Luồng heartbeat : 5 giây gọi Service một lần
+#   - Luồng heartbeat : 1 giây gọi Service một lần
 #   Các luồng phụ KHÔNG đụng vào cửa sổ, chỉ bỏ việc vào hàng đợi (queue) cho luồng chính làm.
 
 import ctypes
@@ -36,7 +36,7 @@ KHOA_MAY_THAT = False
 # Kết nối tới Service (đặc tả mục 1)
 DIA_CHI_SERVICE = "http://127.0.0.1:47811"
 FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
-CHU_KY_HEARTBEAT = 5   # giây
+CHU_KY_HEARTBEAT = 1   # giây (lệnh khẩn "Khóa ngay" của phụ huynh phải tới trẻ trong < 5 giây)
 
 # ======== 1. Trạng thái ========
 # Cùng dạng kết quả heartbeat (đặc tả mục 2). Được cập nhật mỗi lần heartbeat thành công.
@@ -55,6 +55,8 @@ LY_DO_KHOA = {
     "daily_quota_exhausted": "Con đã dùng hết thời gian của hôm nay.",
     "outside_allowed_schedule": "Bây giờ ngoài khung giờ bố mẹ cho phép.",
     "grace_period_60s": "Hết giờ rồi, con lưu bài ngay nhé.",
+    "parent_lock": "Bố mẹ vừa tạm khóa máy.",
+    "device_revoked": "Bố mẹ đã gỡ máy này khỏi OpenGuard Kids.",
 }
 LY_DO_MAC_DINH = "Máy đang tạm khóa theo cài đặt của bố mẹ."
 
@@ -174,9 +176,9 @@ def cap_nhat_giao_dien():
 
 def moi_giay():
     """Mỗi giây: tự đếm lùi để đồng hồ chạy mượt giữa hai lần heartbeat.
-    Số chính xác vẫn do Service gửi về 5 giây một lần. Tray KHÔNG tự quyết định khóa."""
+    Số chính xác vẫn do Service gửi về 1 giây một lần. Tray KHÔNG tự quyết định khóa."""
     tt = trang_thai
-    if not mat_ket_noi:
+    if not mat_ket_noi and not tt["should_lock"]:   # đang khóa thì Service không trừ giờ, Tray cũng không
         if (tt["remaining_sec"] or 0) > 0:
             tt["remaining_sec"] -= 1
         elif (tt["grace_remaining_sec"] or 0) > 0:
@@ -231,6 +233,23 @@ def doc_token():
         return None
 
 
+def so_giay_khong_thao_tac():
+    """Số giây kể từ lần cuối trẻ bấm phím hoặc di chuột (GetLastInputInfo, chỉ đọc được trong phiên của trẻ).
+    Service ở Session 0 không đọc được nên Tray gửi kèm heartbeat để không đếm giờ khi trẻ rời máy quá 5 phút (F1).
+    Chỉ là một con số, không ghi lại phím nào được bấm (NT2)."""
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+    try:
+        info = LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(info)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        bay_gio = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+        return max(0, ((bay_gio - info.dwTime) & 0xFFFFFFFF) / 1000.0)
+    except (AttributeError, OSError):
+        return None   # không phải Windows (chạy thử): Service coi như đang dùng
+
+
 def goi_heartbeat():
     """Chạy ở LUỒNG HEARTBEAT. Trả về trạng thái (dict), hoặc None nếu không gọi được."""
     token = doc_token()
@@ -240,7 +259,7 @@ def goi_heartbeat():
     try:
         r = http.post("/v1/tray/heartbeat",
                       headers={"X-OGK-Token": token},
-                      json={"windows_user": getpass.getuser()})
+                      json={"windows_user": getpass.getuser(), "idle_sec": so_giay_khong_thao_tac()})
     except httpx.HTTPError as loi:
         print("Không gọi được Service:", loi)
         return None
@@ -267,9 +286,15 @@ def nhan_heartbeat(kq):
         mat_ket_noi = True
     else:
         mat_ket_noi = False
+        cu = trang_thai["remaining_sec"]
         for khoa in ("enrolled", "applies_to_this_user", "remaining_sec",
                      "should_lock", "lock_reason", "grace_remaining_sec"):
             trang_thai[khoa] = kq.get(khoa)
+        moi = trang_thai["remaining_sec"]
+        # Service tính lại 2 giây một lần, Tray tự đếm lùi từng giây: số mới lớn hơn số đang hiện 1-2 giây
+        # chỉ là độ trễ đó, giữ số đang hiện để đồng hồ không nhảy qua lại. Lớn hơn nhiều (được cộng giờ) thì nhận.
+        if cu is not None and moi is not None and cu < moi <= cu + 2:
+            trang_thai["remaining_sec"] = cu
         trang_thai["notices"].extend(kq.get("notices") or [])
     if trang_thai["enrolled"] != da_ghep_truoc:
         icon.update_menu()   # hiện / ẩn mục "Nhập mã ghép" theo trạng thái mới
@@ -283,7 +308,7 @@ def nhan_heartbeat(kq):
 def khoa_may_neu_can():
     """Chạy ở LUỒNG CHÍNH sau mỗi heartbeat. Service bảo khóa (should_lock) thì Tray khóa màn hình.
     Service chạy ở Session 0 nên không tự khóa được màn hình của trẻ; Tray chạy trong phiên của trẻ nên làm được.
-    Trẻ mở khóa mà Service vẫn bảo khóa -> heartbeat kế tiếp (tối đa 5 giây) khóa lại.
+    Trẻ mở khóa mà Service vẫn bảo khóa -> heartbeat kế tiếp (tối đa 1 giây) khóa lại.
     Mất kết nối thì KHÔNG khóa: Tray không tự quyết định, chỉ làm theo Service."""
     if mat_ket_noi or not trang_thai["should_lock"]:
         return
@@ -832,7 +857,7 @@ def goi_duong_dan_test(duong_dan):
 
 
 def thu_chan_ung_dung(icon, item):
-    goi_duong_dan_test("/test/chan-ung-dung")    # popup hiện ở heartbeat kế tiếp (tối đa 5 giây)
+    goi_duong_dan_test("/test/chan-ung-dung")    # popup hiện ở heartbeat kế tiếp (tối đa 1 giây)
 
 
 def thu_chan_trang_web(icon, item):
