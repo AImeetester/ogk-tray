@@ -275,6 +275,11 @@ def vong_heartbeat():
     """Chạy mãi ở LUỒNG HEARTBEAT: gọi Service, gửi kết quả sang luồng chính, chờ 5 giây."""
     while True:
         ket_qua = goi_heartbeat()
+        # Khóa màn hình ngay ở luồng này, không chờ luồng giao diện: bộ hẹn giờ của tkinter dựa trên giờ
+        # hệ thống nên đứng lại khi giờ máy bị chỉnh lùi, còn time.sleep ở đây thì không. Nhờ vậy hết giờ
+        # là máy vẫn khóa, kể cả khi giao diện tạm đứng.
+        if ket_qua and ket_qua.get("should_lock"):
+            khoa_man_hinh()
         # kq=ket_qua: "chụp" giá trị ngay lúc này (giống ten=ten ở Bước 3)
         viec_cho_cua_so.put(lambda kq=ket_qua: nhan_heartbeat(kq))
         time.sleep(CHU_KY_HEARTBEAT)
@@ -315,8 +320,12 @@ def khoa_may_neu_can():
     Service chạy ở Session 0 nên không tự khóa được màn hình của trẻ; Tray chạy trong phiên của trẻ nên làm được.
     Trẻ mở khóa mà Service vẫn bảo khóa -> heartbeat kế tiếp (tối đa 1 giây) khóa lại.
     Mất kết nối thì KHÔNG khóa: Tray không tự quyết định, chỉ làm theo Service."""
-    if mat_ket_noi or not trang_thai["should_lock"]:
-        return
+    # Từ v0.8 việc khóa làm ở luồng heartbeat (vong_heartbeat -> khoa_man_hinh), hàm này giữ lại để đọc code dễ.
+    return
+
+
+def khoa_man_hinh():
+    """Gọi từ LUỒNG HEARTBEAT khi Service báo should_lock. LockWorkStation gọi được từ bất kỳ luồng nào."""
     if KHOA_MAY_THAT:
         # Màn hình khóa chuẩn của Windows: không che thêm gì, không chặn chức năng hệ thống (NT6)
         ctypes.windll.user32.LockWorkStation()
