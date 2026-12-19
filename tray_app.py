@@ -37,6 +37,7 @@ KHOA_MAY_THAT = True
 DIA_CHI_SERVICE = "http://127.0.0.1:47811"
 FILE_TOKEN = Path(r"C:\ProgramData\OGK\Tray\ipc_token.txt")
 SO_PHUT_XIN_THEM = 15   # mỗi lần xin thêm giờ được 15 phút (server luôn cộng 15 phút khi bố mẹ đồng ý)
+DO_TRE_CHO_PHEP = 5    # giây: số của Service lớn hơn số đang hiện tối đa bấy nhiêu thì coi là độ trễ, không nhảy ngược
 CHU_KY_HEARTBEAT = 1   # giây (lệnh khẩn "Khóa ngay" của phụ huynh phải tới trẻ trong < 5 giây)
 
 # ======== 1. Trạng thái ========
@@ -288,14 +289,17 @@ def nhan_heartbeat(kq):
     else:
         mat_ket_noi = False
         cu = trang_thai["remaining_sec"]
+        cu_an_han = trang_thai["grace_remaining_sec"]
         for khoa in ("enrolled", "applies_to_this_user", "remaining_sec",
                      "should_lock", "lock_reason", "grace_remaining_sec"):
             trang_thai[khoa] = kq.get(khoa)
-        moi = trang_thai["remaining_sec"]
-        # Service tính lại 2 giây một lần, Tray tự đếm lùi từng giây: số mới lớn hơn số đang hiện 1-2 giây
-        # chỉ là độ trễ đó, giữ số đang hiện để đồng hồ không nhảy qua lại. Lớn hơn nhiều (được cộng giờ) thì nhận.
-        if cu is not None and moi is not None and cu < moi <= cu + 2:
-            trang_thai["remaining_sec"] = cu
+        # Service tính lại 2 giây một lần, Tray tự đếm lùi từng giây: số mới lớn hơn số đang hiện vài giây
+        # chỉ là độ trễ đó, giữ số đang hiện để đồng hồ không nhảy ngược. Lớn hơn nhiều (được cộng giờ) thì nhận.
+        # Áp dụng cho cả đồng hồ còn lại và đồng hồ 60 giây ân hạn.
+        for khoa, so_cu in (("remaining_sec", cu), ("grace_remaining_sec", cu_an_han)):
+            moi = trang_thai[khoa]
+            if so_cu is not None and moi is not None and so_cu < moi <= so_cu + DO_TRE_CHO_PHEP:
+                trang_thai[khoa] = so_cu
         trang_thai["notices"].extend(kq.get("notices") or [])
     if trang_thai["enrolled"] != da_ghep_truoc:
         icon.update_menu()   # hiện / ẩn mục "Nhập mã ghép" theo trạng thái mới
@@ -468,7 +472,7 @@ def chuan_hoa_ten_bi_chan(chuoi):
 def mo_form_yeu_cau(loai, ten_bi_chan=None):
     """Mở cửa sổ để trẻ gửi yêu cầu. loai = "more_time" hoặc "wrong_block".
     Xin thêm giờ: mỗi lần 15 phút, khớp server (lệnh GRANT_EXTRA_TIME luôn cộng 15 phút). Đề NT3 chỉ yêu cầu
-    nút "Xin thêm giờ", không yêu cầu chọn số phút. Lời nhắn tối đa 200 ký tự (chờ server thêm),
+    nút "Xin thêm giờ", không yêu cầu chọn số phút. Không có ô lời nhắn: server không có chỗ lưu, bố mẹ sẽ không đọc được.
     báo chặn nhầm cho cả ứng dụng (.exe) và trang web (phần ứng dụng chờ server thêm)."""
     form = tk.Toplevel(root)
     form.title("Gửi yêu cầu cho bố mẹ")
@@ -491,21 +495,14 @@ def mo_form_yeu_cau(loai, ten_bi_chan=None):
         o_ten.pack(padx=20)
         tk.Label(form, text="Ví dụ: vi.wikipedia.org hoặc scratch.exe", fg="gray").pack(padx=20)
 
-    tk.Label(form, text="Lời nhắn cho bố mẹ (không bắt buộc, tối đa 200 ký tự):").pack(padx=20, pady=(10, 0))
-    o_loi_nhan = tk.Entry(form, width=40)
-    o_loi_nhan.pack(padx=20)
 
     nhan_loi = tk.Label(form, text="", fg="red")
     nhan_loi.pack()
 
     def bam_gui():
-        loi_nhan = o_loi_nhan.get().strip()
-        if len(loi_nhan) > 200:
-            nhan_loi.config(text="Lời nhắn dài quá 200 ký tự.")
-            return
         if loai == "more_time":
             du_lieu = {"type": "more_time", "subject": None,
-                       "minutes": so_phut, "note": loi_nhan or None}
+                       "minutes": so_phut, "note": None}
             mo_ta = f"Xin thêm {so_phut} phút"
         else:
             ten = chuan_hoa_ten_bi_chan(o_ten.get())
@@ -513,7 +510,7 @@ def mo_form_yeu_cau(loai, ten_bi_chan=None):
                 nhan_loi.config(text="Con ghi tên trang web (vi.wikipedia.org)\n"
                                      "hoặc tên ứng dụng (scratch.exe) nhé.")
                 return
-            du_lieu = {"type": "wrong_block", "subject": ten, "minutes": None, "note": loi_nhan or None}
+            du_lieu = {"type": "wrong_block", "subject": ten, "minutes": None, "note": None}
             mo_ta = f"Báo chặn nhầm {ten}"
         form.destroy()
         tam_khoa_nut_yeu_cau()
